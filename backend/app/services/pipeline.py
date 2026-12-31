@@ -1,10 +1,11 @@
-"""流水线引擎（当前开放：构思 idea → 深化构思 concept）。
+"""流水线引擎（当前开放：构思 idea → 深化构思 concept → 人物种子 character_seed → 分卷架构 plan_volumes → 章目录 plan_chapters）。
 
 真源约定（与 docs/02 §4.1 对齐）：
-- 环节产物：``stages/01-idea.md``、``stages/02-concept.md``（Markdown + YAML frontmatter）
+- 环节产物：``stages/01-idea.md`` … ``stages/05-plan-chapters.md``（Markdown + YAML frontmatter）；确认章目录时另写出 ``stages/06-plan-expectations.md``
 - 状态机快照：``.mocore/pipeline.json``（丢失时可由产物 frontmatter 重建）
-- 确认 concept 时把「文风锚定卡」锁定到 ``anchors/style.md``
-- 门控：G01 深化缺项（5 个必填小节）
+- 锚点锁定：concept → ``anchors/style.md``；character_seed → ``anchors/characters.md``；
+  plan_volumes → ``anchors/mainline.md`` 与 ``anchors/foreshadow.md``
+- 门控：G01 深化缺项（concept）；G02 规划缺项（plan_volumes / plan_chapters）
 """
 from __future__ import annotations
 
@@ -29,8 +30,30 @@ from .rules import load_rules
 STAGE_FILES: dict[str, tuple[str, str]] = {
     "idea": ("01-idea.md", "构思"),
     "concept": ("02-concept.md", "深化构思"),
+    "character_seed": ("03-seeds.md", "人物种子"),
+    "plan_volumes": ("04-plan-volumes.md", "分卷架构"),
+    "plan_chapters": ("05-plan-chapters.md", "章目录"),
 }
 IMPLEMENTED_STAGES = tuple(STAGE_FILES)
+
+# 各环节生成时需要附上的「已确认前置产物」
+CONTEXT_SOURCES: dict[str, tuple[str, ...]] = {
+    "concept": ("idea",),
+    "character_seed": ("concept",),
+    "plan_volumes": ("concept", "character_seed"),
+    "plan_chapters": ("concept", "character_seed", "plan_volumes"),
+}
+
+# 各环节采样温度（规划类更稳，构思类更放）
+TEMPERATURES: dict[str, float] = {
+    "idea": 0.8,
+    "concept": 0.7,
+    "character_seed": 0.7,
+    "plan_volumes": 0.6,
+    "plan_chapters": 0.6,
+}
+
+ANCHOR_KINDS = ("style", "characters", "mainline", "foreshadow")
 
 # 正在生成的 (project_id, stage)，防止同一环节并发重复调用模型
 _active: set[str] = set()
@@ -184,6 +207,71 @@ def _check_g01(content: str) -> dict[str, Any]:
     return {"id": "G01", "name": "深化缺项", "ok": True, "missing": [], "message": "G01 通过：深化必填小节齐全"}
 
 
+def _headings(content: str) -> list[str]:
+    return [ln.strip() for ln in content.splitlines() if ln.lstrip().startswith("#")]
+
+
+def _check_g02_volumes(content: str) -> dict[str, Any]:
+    """规划缺项门控（分卷架构）：分卷总览 / 每卷目标 / 卷末高潮 / 主线方向 / 伏笔边界，正文 ≥ 300 字。"""
+    headings = _headings(content)
+    checks: list[tuple[str, Any]] = [
+        ("分卷总览", lambda h: "分卷" in h or "卷目" in h),
+        ("每卷目标", lambda h: "每卷" in h or "各卷" in h or "卷目标" in h),
+        ("卷末高潮", lambda h: "高潮" in h),
+        ("主线方向", lambda h: "主线" in h),
+        ("伏笔边界", lambda h: "伏笔" in h),
+    ]
+    missing = [label for label, fn in checks if not any(fn(h) for h in headings)]
+    if _word_count(content) < 300:
+        missing.append("内容过短（不足 300 字）")
+    if missing:
+        return {
+            "id": "G02",
+            "name": "规划缺项",
+            "ok": False,
+            "missing": missing,
+            "message": f"分卷架构缺少必填小节：{'、'.join(missing)}。已停留在本环节，可以补全后重新生成。",
+        }
+    return {"id": "G02", "name": "规划缺项", "ok": True, "missing": [], "message": "G02 通过：分卷架构必填小节齐全"}
+
+
+def _check_g02_chapters(content: str) -> dict[str, Any]:
+    """规划缺项门控（章目录）：章目录 / 看点分布 / 卷级期待清单（≤ 5 行），正文 ≥ 400 字。"""
+    headings = _headings(content)
+    checks: list[tuple[str, Any]] = [
+        ("章目录", lambda h: "章目录" in h or "章节" in h),
+        ("看点分布", lambda h: "看点" in h),
+        ("卷级期待清单", lambda h: "期待" in h),
+    ]
+    missing = [label for label, fn in checks if not any(fn(h) for h in headings)]
+    if _word_count(content) < 400:
+        missing.append("内容过短（不足 400 字）")
+    exp = _extract_heading_section(content, lambda h: h.startswith("#") and "期待" in h)
+    exp_lines = [ln for ln in exp.splitlines() if re.sub(r"^[\s\-\*\u2022\d.、:：)）]+", "", ln).strip()]
+    if exp and len(exp_lines) > 5:
+        missing.append(f"卷级期待清单超过 5 行（当前 {len(exp_lines)} 行）")
+    if missing:
+        return {
+            "id": "G02",
+            "name": "规划缺项",
+            "ok": False,
+            "missing": missing,
+            "message": f"章目录缺少必填小节或不符合要求：{'、'.join(missing)}。已停留在本环节，可以补全后重新生成。",
+        }
+    return {"id": "G02", "name": "规划缺项", "ok": True, "missing": [], "message": "G02 通过：章目录必填小节齐全，卷级期待清单不超过 5 行"}
+
+
+def _check_gate(stage: str, content: str) -> dict[str, Any] | None:
+    """按环节分派门控；返回 None 表示本环节没有程序门控。"""
+    if stage == "concept":
+        return _check_g01(content)
+    if stage == "plan_volumes":
+        return _check_g02_volumes(content)
+    if stage == "plan_chapters":
+        return _check_g02_chapters(content)
+    return None
+
+
 def _extract_heading_section(content: str, predicate: Any) -> str:
     lines = content.splitlines()
     start = None
@@ -201,17 +289,71 @@ def _extract_heading_section(content: str, predicate: Any) -> str:
     return "\n".join(out).strip()
 
 
-def _lock_style_anchor(project_id: str, content: str, now: str) -> None:
-    section = _extract_heading_section(content, lambda h: h.startswith("#") and "文风" in h)
-    if not section:
-        return
-    path = projects_svc.project_dir(project_id) / "anchors" / "style.md"
+def _sections_matching(content: str, predicate: Any) -> str:
+    """抽取所有匹配 predicate 的一/二级标题及其正文（用于多小节合并成一份锚点）。"""
+    out: list[str] = []
+    keep = False
+    for line in content.splitlines():
+        stripped = line.strip()
+        if re.match(r"^#{1,2}\s", stripped):
+            keep = bool(predicate(stripped))
+        if keep:
+            out.append(line)
+    return "\n".join(out).strip()
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fm = {"kind": "style", "source": "concept", "locked_at": now, "rev": 1}
-    text = "---\n" + yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, width=1000) + "---\n\n" + section + "\n"
-    tmp = path.with_suffix(".md.tmp")
+    tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)
+
+
+def _write_anchor(project_id: str, kind: str, source: str, body: str, now: str) -> None:
+    """把一段锚点正文写成 ``anchors/<kind>.md``（带 kind / source / locked_at / rev 头信息）。"""
+    if not body.strip():
+        return
+    fm = {"kind": kind, "source": source, "locked_at": now, "rev": 1}
+    text = "---\n" + yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, width=1000) + "---\n\n" + body.strip() + "\n"
+    _write_text_atomic(projects_svc.project_dir(project_id) / "anchors" / f"{kind}.md", text)
+
+
+def _lock_style_anchor(project_id: str, content: str, now: str) -> None:
+    section = _extract_heading_section(content, lambda h: h.startswith("#") and "文风" in h)
+    _write_anchor(project_id, "style", "concept", section, now)
+
+
+def _write_plan_expectations(project_id: str, content: str, now: str) -> None:
+    """确认章目录时，把「卷级期待清单」单独写成 stages/06-plan-expectations.md。"""
+    section = _extract_heading_section(content, lambda h: h.startswith("#") and "期待" in h)
+    if not section:
+        return
+    fm = {
+        "stage": "plan_expectations",
+        "title": "卷级期待清单",
+        "status": "confirmed",
+        "source": "plan_chapters",
+        "updated_at": now,
+        "word_count": _word_count(section),
+    }
+    text = "---\n" + yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, width=1000) + "---\n\n" + section + "\n"
+    _write_text_atomic(projects_svc.project_dir(project_id) / "stages" / "06-plan-expectations.md", text)
+
+
+def _lock_anchors_for(project_id: str, stage: str, content: str, now: str) -> None:
+    """环节确认时锁定对应锚点（只有确认才会写 anchors/，待确认或修改意见重做不碰锚点）。"""
+    if stage == "concept":
+        _lock_style_anchor(project_id, content, now)
+    elif stage == "character_seed":
+        body = _sections_matching(content, lambda h: h.startswith("#") and ("主角" in h or "配角" in h))
+        _write_anchor(project_id, "characters", "character_seed", body or content, now)
+    elif stage == "plan_volumes":
+        mainline = _extract_heading_section(content, lambda h: h.startswith("#") and "主线" in h)
+        foreshadow = _extract_heading_section(content, lambda h: h.startswith("#") and "伏笔" in h)
+        _write_anchor(project_id, "mainline", "plan_volumes", mainline, now)
+        _write_anchor(project_id, "foreshadow", "plan_volumes", foreshadow, now)
+    elif stage == "plan_chapters":
+        _write_plan_expectations(project_id, content, now)
 
 
 # -------------------------------------------------------------- read outputs
@@ -289,7 +431,10 @@ def get_pipeline(project_id: str) -> dict[str, Any]:
                 "is_current": sid == current,
             }
         )
-    return {"project_id": project_id, "current_stage": current, "stages": stages}
+    anchors = {
+        kind: (projects_svc.project_dir(project_id) / "anchors" / f"{kind}.md").is_file() for kind in ANCHOR_KINDS
+    }
+    return {"project_id": project_id, "current_stage": current, "stages": stages, "anchors": anchors}
 
 
 # --------------------------------------------------------------- generation
@@ -338,7 +483,7 @@ def prepare_generate(project_id: str, stage: str, action: str, message: str) -> 
     if stage not in STAGES:
         raise PipelineError(404, "环节不存在")
     if stage not in STAGE_FILES:
-        raise PipelineError(422, f"「{STAGE_NAMES.get(stage, stage)}」环节将在后续版本开放；当前可先走通「构思 → 深化构思」。")
+        raise PipelineError(422, f"「{STAGE_NAMES.get(stage, stage)}」环节将在后续版本开放；当前已开放「构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录」。")
 
     key = f"{project_id}:{stage}"
     state = _load_state(project_id)
@@ -347,8 +492,13 @@ def prepare_generate(project_id: str, stage: str, action: str, message: str) -> 
         raise PipelineError(409, "该环节正在生成中，请稍候")
     if cur.get("status") == "confirmed":
         raise PipelineError(409, "该环节已确认；如需重做，请等待回退功能开放")
-    if stage == "concept" and state["stages"]["idea"].get("status") != "confirmed":
-        raise PipelineError(409, "请先确认「构思」环节，再开始深化构思")
+    # 前置环节：最近一个已开放的前序环节必须已确认，才允许生成当前环节
+    idx = STAGES.index(stage)
+    for prev in reversed(STAGES[:idx]):
+        if prev in STAGE_FILES:
+            if state["stages"][prev].get("status") != "confirmed":
+                raise PipelineError(409, f"请先确认「{STAGE_NAMES[prev]}」环节，再开始{STAGE_NAMES[stage]}")
+            break
 
     message = (message or "").strip()
     if action == "revise" and not message:
@@ -375,10 +525,11 @@ def prepare_generate(project_id: str, stage: str, action: str, message: str) -> 
         f"- 线路：{line_name}（{genre_line}）",
         f"- 一句话脑洞：{project.get('idea') or '（未填写）'}",
     ]
-    if stage == "concept":
-        idea_raw = _read_artifact_raw(project_id, "idea")
-        if idea_raw:
-            user_parts += ["", "## 已确认的构思（01-idea）", idea_raw["content"].strip()]
+    for src in CONTEXT_SOURCES.get(stage, ()):
+        src_raw = _read_artifact_raw(project_id, src)
+        if src_raw:
+            stem = STAGE_FILES[src][0].removesuffix(".md")
+            user_parts += ["", f"## 已确认的{STAGE_FILES[src][1]}（{stem}）", src_raw["content"].strip()]
 
     if act == "revise" and prev_raw is not None:
         user_parts += [
@@ -417,7 +568,7 @@ def prepare_generate(project_id: str, stage: str, action: str, message: str) -> 
         "model_id": model_id,
         "model_meta": model_meta,
         "messages": messages,
-        "temperature": 0.8 if stage == "idea" else 0.7,
+        "temperature": TEMPERATURES.get(stage, 0.7),
         "max_tokens": max_tokens,
         "rule_names": rule_names,
     }
@@ -492,7 +643,7 @@ async def run_generation(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         if not content:
             raise llm.LLMError("模型没有返回任何正文，请重试或换一个模型", code="EMPTY_OUTPUT")
 
-        gate = _check_g01(content) if stage == "concept" else None
+        gate = _check_gate(stage, content)
         status = "blocked" if (gate and not gate.get("ok")) else "awaiting_confirm"
         done_at = projects_svc._now()
         wc = _word_count(content)
@@ -574,8 +725,7 @@ def confirm_stage(project_id: str, stage: str) -> dict[str, Any]:
     cur.update({"status": "confirmed", "confirmed_at": now, "updated_at": now, "error": None})
     _save_state(project_id, state)
 
-    if stage == "concept":
-        _lock_style_anchor(project_id, raw["content"], now)
+    _lock_anchors_for(project_id, stage, raw["content"], now)
 
     idx = STAGES.index(stage)
     next_stage = STAGES[idx + 1] if idx + 1 < len(STAGES) else stage
@@ -616,7 +766,7 @@ def save_manual_edit(project_id: str, stage: str, content: str, rev: int | None 
 
     now = projects_svc._now()
     new_rev = cur_rev + 1
-    gate = _check_g01(content) if stage == "concept" else None
+    gate = _check_gate(stage, content)
     status = cur.get("status")
     if status != "confirmed":
         status = "blocked" if (gate and not gate.get("ok")) else "awaiting_confirm"

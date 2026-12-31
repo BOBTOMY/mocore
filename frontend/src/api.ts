@@ -157,10 +157,18 @@ export interface StageInfo {
   is_current: boolean
 }
 
+export interface AnchorState {
+  style: boolean
+  characters: boolean
+  mainline: boolean
+  foreshadow: boolean
+}
+
 export interface PipelineInfo {
   project_id: string
   current_stage: string
   stages: StageInfo[]
+  anchors?: AnchorState
 }
 
 export interface Artifact {

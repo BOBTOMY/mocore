@@ -4,8 +4,9 @@ import { computed } from 'vue'
 const props = defineProps<{ content: string }>()
 
 interface Block {
-  type: 'h1' | 'h2' | 'h3' | 'p' | 'li' | 'quote'
-  html: string
+  type: 'h1' | 'h2' | 'h3' | 'p' | 'li' | 'quote' | 'table'
+  html?: string
+  rows?: string[][]
 }
 
 function esc(s: string): string {
@@ -18,17 +19,28 @@ function inline(s: string): string {
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
 }
 
+function splitRow(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim())
+}
+
 const blocks = computed<Block[]>(() => {
   const out: Block[] = []
   let para: string[] = []
   const flush = () => {
     if (para.length) {
-      out.push({ type: 'p', html: inline(para.join(' ')) })
+      // 保留单换行：规划类产物常按「一行一章 / 一行一条」书写
+      out.push({ type: 'p', html: para.map((l) => inline(l)).join('<br>') })
       para = []
     }
   }
-  for (const raw of (props.content || '').split('\n')) {
-    const t = raw.trim()
+  const lines = (props.content || '').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim()
     if (!t) {
       flush()
       continue
@@ -52,6 +64,18 @@ const blocks = computed<Block[]>(() => {
     } else if (/^\d+\.\s+/.test(t)) {
       flush()
       out.push({ type: 'li', html: inline(t) })
+    } else if (t.startsWith('|') && t.length > 1) {
+      // Markdown 表格：连续的 | 行合并成一张表，`|---|` 分隔行丢掉
+      flush()
+      const rows: string[][] = []
+      let j = i
+      while (j < lines.length && lines[j].trim().startsWith('|')) {
+        const raw = lines[j].trim()
+        if (!/^\|?[\s:|-]+\|?$/.test(raw)) rows.push(splitRow(raw).map((c) => inline(c)))
+        j++
+      }
+      if (rows.length) out.push({ type: 'table', rows })
+      i = j - 1
     } else {
       para.push(t)
     }
@@ -69,6 +93,20 @@ const blocks = computed<Block[]>(() => {
       <h4 v-else-if="b.type === 'h3'" class="md-h3" v-html="b.html"></h4>
       <div v-else-if="b.type === 'li'" class="md-li"><span class="md-dot">•</span><span v-html="b.html"></span></div>
       <blockquote v-else-if="b.type === 'quote'" class="md-quote" v-html="b.html"></blockquote>
+      <div v-else-if="b.type === 'table'" class="md-table-wrap">
+        <table class="md-table">
+          <thead v-if="b.rows && b.rows.length > 1">
+            <tr>
+              <th v-for="(c, ci) in b.rows[0]" :key="ci" v-html="c"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(r, ri) in (b.rows || []).slice(b.rows && b.rows.length > 1 ? 1 : 0)" :key="ri">
+              <td v-for="(c, ci) in r" :key="ci" v-html="c"></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <p v-else class="md-p" v-html="b.html"></p>
     </template>
   </div>
@@ -119,6 +157,35 @@ const blocks = computed<Block[]>(() => {
   color: var(--ink-2);
   background: var(--surface-2);
   border-radius: 0 6px 6px 0;
+}
+.md-table-wrap {
+  margin: 10px 0 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.md-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  padding: 8px 12px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.md-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 .md-view :deep(code) {
   font-family: var(--font-mono);

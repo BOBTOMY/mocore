@@ -315,7 +315,7 @@ def test_pipeline_idea_concept_flow(client, monkeypatch):
     r = c.post(f"/api/projects/{pid}/stages/concept/generate", json={"action": "next"})
     assert r.status_code == 409 and "构思" in r.json()["detail"]
     # 未开放的环节
-    r = c.post(f"/api/projects/{pid}/stages/character_seed/generate", json={"action": "next"})
+    r = c.post(f"/api/projects/{pid}/stages/chapter_frame/generate", json={"action": "next"})
     assert r.status_code == 422
 
     # 1) 构思生成（SSE 流式）
@@ -412,7 +412,7 @@ def test_pipeline_idea_concept_flow(client, monkeypatch):
     pipe = c.get(f"/api/projects/{pid}/pipeline").json()
     by_id = {s["id"]: s for s in pipe["stages"]}
     assert by_id["idea"]["status"] == "confirmed" and by_id["concept"]["status"] == "confirmed"
-    assert by_id["character_seed"]["status"] == "pending" and by_id["character_seed"]["implemented"] is False
+    assert by_id["character_seed"]["status"] == "pending" and by_id["character_seed"]["implemented"] is True
     assert pipe["current_stage"] == "character_seed"
 
 

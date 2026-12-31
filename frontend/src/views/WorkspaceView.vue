@@ -42,23 +42,47 @@ const revision = ref('')
 const composerEl = ref<HTMLTextAreaElement | null>(null)
 let abortCtrl: AbortController | null = null
 
+/* 手动编辑产物（PUT /stages/{stage}，带 rev 乐观锁） */
+const editing = ref(false)
+const editText = ref('')
+const savingEdit = ref(false)
+
 const stages = computed<StageInfo[]>(() => pipeline.value?.stages ?? [])
 const selectedInfo = computed<StageInfo | null>(() => stages.value.find((s) => s.id === selected.value) ?? null)
 const selectedArtifact = computed<Artifact | null>(() => artifacts[selected.value] ?? null)
 const isStreaming = computed(() => generatingStage.value === selected.value)
 const lineMeta = computed(() => lineMetaOf(project.value?.genre_line))
-const ideaConfirmed = computed(() => stages.value.find((s) => s.id === 'idea')?.status === 'confirmed')
-const anchorLocked = computed(() => stages.value.find((s) => s.id === 'concept')?.status === 'confirmed')
 const currentStageName = computed(() => stages.value.find((s) => s.is_current)?.name ?? pipeline.value?.current_stage ?? '')
 
 const selectedIndex = computed(() => stages.value.findIndex((s) => s.id === selected.value))
 const nextInfo = computed<StageInfo | null>(() => stages.value[selectedIndex.value + 1] ?? null)
 
+/** 最近一个已开放的前序环节（用来判断前置是否已确认） */
+const prevImplemented = computed<StageInfo | null>(() => {
+  for (let i = selectedIndex.value - 1; i >= 0; i--) {
+    if (stages.value[i].implemented) return stages.value[i]
+  }
+  return null
+})
+const prereqOk = computed(() => !prevImplemented.value || prevImplemented.value.status === 'confirmed')
+
 const canStart = computed(() => {
   const info = selectedInfo.value
   if (!info || !info.implemented || generatingStage.value) return false
-  if (info.id === 'concept' && !ideaConfirmed.value) return false
+  if (!prereqOk.value) return false
   return !selectedArtifact.value?.exists
+})
+
+/** 四类锚点是否已锁定：以后端 pipeline.anchors 为准，旧数据回退到按环节确认状态推断 */
+const anchors = computed(() => {
+  const a = pipeline.value?.anchors
+  const done = (sid: string) => stages.value.find((s) => s.id === sid)?.status === 'confirmed'
+  return {
+    style: a?.style ?? done('concept'),
+    characters: a?.characters ?? done('character_seed'),
+    mainline: a?.mainline ?? done('plan_volumes'),
+    foreshadow: a?.foreshadow ?? done('plan_volumes'),
+  }
 })
 
 const selectedRoute = computed(() => routeView(selected.value))
@@ -66,6 +90,28 @@ const selectedRoute = computed(() => routeView(selected.value))
 const STAGE_INTRO: Record<string, string> = {
   idea: '根据你的一句话脑洞，给出题材判断、核心卖点、目标读者、金手指方向与线路建议。生成后停在「待确认」，你确认后才会进入深化。',
   concept: '把构思推进成创作蓝图：故事核四问、红海检测、书名与简介、前三章方向，以及会被锁定的文风锚定卡。必填小节缺一项都会被 G01 拦下。',
+  character_seed:
+    '把深化稿里的主角与核心配角落成「人物种子」：每个人写清不变特征与可变表现，再定下对手与人物关系张力。确认后锁定为本书的人物基准。',
+  plan_volumes:
+    '把全书拆成 3–6 卷：分卷总览、每卷目标、卷末高潮，并锁定「主线方向」与「伏笔边界」两条锚点。必填小节缺一项会被 G02 拦下。',
+  plan_chapters:
+    '在分卷基础上排出章目录、看点分布，并列出最多 5 行的「卷级期待清单」。必填小节缺项、正文不足 400 字或期待清单超过 5 行，都会被 G02 拦下。',
+}
+
+const CONFIRM_EFFECT: Record<string, string> = {
+  concept: '锁定文风锚定卡',
+  character_seed: '锁定人物基准',
+  plan_volumes: '锁定主线方向与伏笔边界',
+  plan_chapters: '写定卷级期待清单',
+}
+
+const EDITOR_PLACEHOLDER = '说说你的修改意见，例如：红海检测再具体一点，换个更落地的书名…'
+const COMPOSER_PLACEHOLDER: Record<string, string> = {
+  idea: '例如：金手指的代价再写清楚一点，目标读者再具体些…',
+  concept: '例如：红海检测再具体一点，换个更落地的书名…',
+  character_seed: '例如：主角的不变特征再狠一点，再加一个会倒戈的配角…',
+  plan_volumes: '例如：第二卷的对手太弱，把卷末高潮写得更具体…',
+  plan_chapters: '例如：第一卷前 3 章再快一点，期待清单压到 5 行以内…',
 }
 
 function flash(msg: string, bad = false) {
@@ -135,9 +181,12 @@ function stageIntro(id: string): string {
   return STAGE_INTRO[id] ?? ''
 }
 function nextHint(id: string): string {
-  if (id === 'idea') return '确认后进入「深化构思」'
-  if (id === 'concept') return '确认后锁定文风锚定卡，进入「人物种子」（后续开放）'
-  return ''
+  const idx = stages.value.findIndex((s) => s.id === id)
+  const next = stages.value[idx + 1]
+  const eff = CONFIRM_EFFECT[id]
+  if (!next) return eff ? `确认后${eff}` : ''
+  const nextLabel = next.implemented ? `进入「${next.name}」` : `「${next.name}」将在后续版本开放`
+  return eff ? `确认后${eff}，${nextLabel}` : `确认后${nextLabel}`
 }
 
 async function loadArtifact(stage: string) {
@@ -184,6 +233,7 @@ function selectStage(s: StageInfo) {
   expanded.value = false
   revision.value = ''
   streamError.value = null
+  cancelEdit()
 }
 
 async function generate(stage: string, action: 'next' | 'revise', message = '') {
@@ -198,6 +248,7 @@ async function generate(stage: string, action: 'next' | 'revise', message = '') 
   streamError.value = null
   revision.value = ''
   expanded.value = false
+  cancelEdit()
   const ctrl = new AbortController()
   abortCtrl = ctrl
   try {
@@ -252,6 +303,7 @@ async function confirmStage(stage: string) {
     selected.value = pickFocus(res.pipeline)
     expanded.value = false
     revision.value = ''
+    cancelEdit()
     flash(`已确认「${res.artifact.title}」，已推进到下一步`)
   } catch (e) {
     flash((e as Error).message, true)
@@ -268,6 +320,52 @@ function submitRevision(stage: string) {
   const msg = revision.value.trim()
   if (!msg) return
   generate(stage, 'revise', msg)
+}
+
+function composerPlaceholder(id: string): string {
+  return COMPOSER_PLACEHOLDER[id] ?? EDITOR_PLACEHOLDER
+}
+
+function startEdit() {
+  const art = selectedArtifact.value
+  if (!art?.content) return
+  editText.value = art.content
+  editing.value = true
+}
+
+function cancelEdit() {
+  editing.value = false
+  editText.value = ''
+}
+
+async function saveEdit(stage: string) {
+  const art = artifacts[stage]
+  if (!art || savingEdit.value) return
+  if (!editText.value.trim()) {
+    flash('内容不能为空', true)
+    return
+  }
+  savingEdit.value = true
+  try {
+    const updated = await api<Artifact>(`/projects/${projectId.value}/stages/${stage}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content: editText.value, rev: art.rev }),
+    })
+    artifacts[stage] = updated
+    editing.value = false
+    editText.value = ''
+    pipeline.value = await api<PipelineInfo>(`/projects/${projectId.value}/pipeline`)
+    flash(updated.status === 'blocked' ? '已保存，但门控仍未通过，请继续补齐缺项' : '已保存修改，门控已重新检查', updated.status === 'blocked')
+  } catch (e) {
+    flash((e as Error).message, true)
+    try {
+      await loadArtifact(stage)
+    } catch {
+      /* ignore */
+    }
+  } finally {
+    savingEdit.value = false
+  }
 }
 
 onMounted(load)
@@ -335,19 +433,25 @@ onMounted(load)
 
           <section class="side-block">
             <h3 class="side-title">本书锚点</h3>
-            <div class="anchor-row" :class="{ done: anchorLocked }">
-              <span class="anchor-dot"></span>文风锚定卡<span class="anchor-note">{{ anchorLocked ? '已锁定' : '深化确认后锁定' }}</span>
+            <div class="anchor-row" :class="{ done: anchors.style }">
+              <span class="anchor-dot"></span>文风锚定卡<span class="anchor-note">{{ anchors.style ? '已锁定' : '深化确认后锁定' }}</span>
             </div>
-            <div class="anchor-row"><span class="anchor-dot"></span>人物基准<span class="anchor-note">人物种子后</span></div>
-            <div class="anchor-row"><span class="anchor-dot"></span>主线方向<span class="anchor-note">规划后</span></div>
-            <div class="anchor-row"><span class="anchor-dot"></span>伏笔边界<span class="anchor-note">规划后</span></div>
+            <div class="anchor-row" :class="{ done: anchors.characters }">
+              <span class="anchor-dot"></span>人物基准<span class="anchor-note">{{ anchors.characters ? '已锁定' : '人物种子确认后锁定' }}</span>
+            </div>
+            <div class="anchor-row" :class="{ done: anchors.mainline }">
+              <span class="anchor-dot"></span>主线方向<span class="anchor-note">{{ anchors.mainline ? '已锁定' : '分卷架构确认后锁定' }}</span>
+            </div>
+            <div class="anchor-row" :class="{ done: anchors.foreshadow }">
+              <span class="anchor-dot"></span>伏笔边界<span class="anchor-note">{{ anchors.foreshadow ? '已锁定' : '分卷架构确认后锁定' }}</span>
+            </div>
           </section>
 
           <section class="side-block">
             <h3 class="side-title">书稿真源</h3>
             <p class="side-note">
-              每确认一步，产物都会以 Markdown 写进作品目录 <span class="mono">stages/</span>；文风锚定卡锁定在
-              <span class="mono">anchors/style.md</span>。
+              每确认一步，产物都会以 Markdown 写进作品目录 <span class="mono">stages/</span>；四类锚点分别锁定在
+              <span class="mono">anchors/style.md</span>、<span class="mono">characters.md</span>、<span class="mono">mainline.md</span>、<span class="mono">foreshadow.md</span>。
             </p>
           </section>
         </aside>
@@ -394,7 +498,7 @@ onMounted(load)
               <span class="badge badge-gray">后续版本</span>
               <h2 class="card-title">{{ selectedInfo.name }}</h2>
               <p class="placeholder-desc">
-                这个环节将在后续版本开放。当前版本可以先把「构思 → 深化构思」走通：把选题、书名简介和文风锚定卡定下来。
+                这个环节将在后续版本开放。当前版本已开放开书五环节：「构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录」，把选题、人物、分卷和章目录定下来。
               </p>
             </section>
 
@@ -404,9 +508,9 @@ onMounted(load)
               <h2 class="card-title">{{ selectedInfo.name }}</h2>
               <p class="stage-intro">{{ stageIntro(selectedInfo.id) }}</p>
 
-              <div v-if="selectedInfo.id === 'concept'" class="prereq" :class="{ ok: ideaConfirmed }">
+              <div v-if="prevImplemented" class="prereq" :class="{ ok: prereqOk }">
                 <span class="prereq-dot"></span>
-                前置：{{ ideaConfirmed ? '构思已确认 ✓' : '需要先确认「构思」环节' }}
+                前置：{{ prereqOk ? `${prevImplemented.name}已确认 ✓` : `需要先确认「${prevImplemented.name}」环节` }}
               </div>
 
               <div v-if="!selectedRoute.ready" class="gate-alert soft inline">
@@ -422,7 +526,7 @@ onMounted(load)
                 <button class="btn btn-primary" :disabled="!canStart" @click="generate(selectedInfo.id, 'next')">
                   开始{{ selectedInfo.name }} →
                 </button>
-                <span v-if="selectedInfo.id === 'concept' && !ideaConfirmed" class="foot-hint">先回到「构思」确认后再来</span>
+                <span v-if="!prereqOk && prevImplemented" class="foot-hint">先回到「{{ prevImplemented.name }}」确认后再来</span>
               </div>
             </section>
 
@@ -433,6 +537,7 @@ onMounted(load)
                 <div class="ga-body">{{ selectedArtifact.gate.message }}</div>
                 <div class="ga-actions">
                   <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage" @click="generate(selectedInfo.id, 'next')">重新生成</button>
+                  <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage" @click="startEdit">手动编辑补齐</button>
                   <span class="ga-tip">或在下面写修改意见，让模型补齐</span>
                 </div>
               </div>
@@ -453,34 +558,47 @@ onMounted(load)
                   </span>
                 </div>
 
-                <div class="card-content" :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }">
-                  <MdView :content="selectedArtifact.content || ''" />
-                </div>
-                <div v-if="selectedInfo.status === 'confirmed' && !expanded" class="collapse-bar">
-                  <button class="btn btn-text btn-sm" @click="expanded = true">展开全文 ↓</button>
-                </div>
-                <div v-if="selectedInfo.status === 'confirmed' && expanded" class="card-foot">
-                  <button class="btn btn-text btn-sm" @click="expanded = false">收起 ↑</button>
-                </div>
+                <template v-if="editing && selectedInfo.status !== 'confirmed'">
+                  <textarea v-model="editText" class="textarea edit-area" rows="18" spellcheck="false" aria-label="编辑环节产物"></textarea>
+                  <div class="card-foot">
+                    <button class="btn btn-primary btn-sm" :disabled="savingEdit || !editText.trim()" @click="saveEdit(selectedInfo.id)">
+                      {{ savingEdit ? '保存中…' : '保存修改' }}
+                    </button>
+                    <button class="btn btn-ghost btn-sm" :disabled="savingEdit" @click="cancelEdit">取消</button>
+                    <span class="foot-hint">直接改 Markdown 正文；保存后自动重过门控，版本号 +1</span>
+                  </div>
+                </template>
+                <template v-else>
+                  <div class="card-content" :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }">
+                    <MdView :content="selectedArtifact.content || ''" />
+                  </div>
+                  <div v-if="selectedInfo.status === 'confirmed' && !expanded" class="collapse-bar">
+                    <button class="btn btn-text btn-sm" @click="expanded = true">展开全文 ↓</button>
+                  </div>
+                  <div v-if="selectedInfo.status === 'confirmed' && expanded" class="card-foot">
+                    <button class="btn btn-text btn-sm" @click="expanded = false">收起 ↑</button>
+                  </div>
 
-                <div v-if="selectedInfo.status === 'awaiting_confirm'" class="card-foot">
-                  <button class="btn btn-primary" :disabled="confirming || !!generatingStage" @click="confirmStage(selectedInfo.id)">
-                    {{ confirming ? '确认中…' : '确认并继续 →' }}
-                  </button>
-                  <button class="btn btn-ghost" :disabled="!!generatingStage" @click="focusComposer">提修改意见</button>
-                  <span class="foot-hint">{{ nextHint(selectedInfo.id) }}</span>
-                </div>
+                  <div v-if="selectedInfo.status === 'awaiting_confirm'" class="card-foot">
+                    <button class="btn btn-primary" :disabled="confirming || !!generatingStage" @click="confirmStage(selectedInfo.id)">
+                      {{ confirming ? '确认中…' : '确认并继续 →' }}
+                    </button>
+                    <button class="btn btn-ghost" :disabled="!!generatingStage" @click="focusComposer">提修改意见</button>
+                    <button class="btn btn-text btn-sm edit-link" :disabled="!!generatingStage" @click="startEdit">✎ 手动编辑</button>
+                    <span class="foot-hint">{{ nextHint(selectedInfo.id) }}</span>
+                  </div>
+                </template>
               </section>
 
               <!-- 修改意见输入 -->
-              <section v-if="selectedInfo.status !== 'confirmed' && !isStreaming" class="composer">
+              <section v-if="selectedInfo.status !== 'confirmed' && !isStreaming && !editing" class="composer">
                 <textarea
                   ref="composerEl"
                   v-model="revision"
                   class="textarea"
                   rows="2"
                   :disabled="!!generatingStage"
-                  placeholder="说说你的修改意见，例如：红海检测再具体一点，换个更落地的书名…"
+                  :placeholder="composerPlaceholder(selectedInfo.id)"
                 ></textarea>
                 <div class="composer-foot">
                   <span class="composer-hint">
@@ -521,7 +639,7 @@ onMounted(load)
           </div>
           <div class="mem-empty">
             <p>定稿后会从正文里自动归纳人物、事实、伏笔与章节摘要，经你确认后再注入后续章节。</p>
-            <p class="mem-tip">当前版本先完成「构思 → 深化」两环节，四本账随「人物种子」一起开放。</p>
+            <p class="mem-tip">当前版本已开放开书五环节（构思 → 章目录）；四本账随「章框架 / 初稿」一起开放。</p>
           </div>
         </aside>
       </div>
@@ -903,6 +1021,22 @@ onMounted(load)
   display: flex;
   justify-content: center;
   margin-top: 4px;
+}
+/* 手动编辑区 */
+.edit-area {
+  margin-top: 6px;
+  min-height: 420px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.75;
+  resize: vertical;
+}
+.edit-link {
+  color: var(--ink-2);
+}
+.edit-link:hover:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .card-foot {
   display: flex;
