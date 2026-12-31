@@ -113,6 +113,9 @@ const isStreaming = computed(() => generatingStage.value === selected.value)
 const lineMeta = computed(() => lineMetaOf(project.value?.genre_line))
 const workspaceLink = computed(() => ({ name: 'workspace', params: { id: projectId.value } }))
 const ledgerLink = computed(() => ({ name: 'ledger', params: { id: projectId.value } }))
+const rollingMode = computed(() => chapters.value?.mode === 'rolling')
+const activeBatch = computed(() => chapters.value?.active_batch ?? null)
+const nextRange = computed(() => chapters.value?.next_range ?? null)
 const finalizeConfirmed = computed(() => stages.value.find((s) => s.stage === 'finalize')?.status === 'confirmed')
 
 /** 本章归纳出的条目（四类混排：待确认在前） */
@@ -642,6 +645,18 @@ async function toggleTts() {
   ttsRef.value?.start()
 }
 
+function isBatchStart(idx: number): boolean {
+  const items = chapters.value?.items ?? []
+  const cur = items[idx]
+  if (!cur || !rollingMode.value || !cur.batch_no) return false
+  if (idx === 0) return true
+  return items[idx - 1]?.batch_no !== cur.batch_no
+}
+function batchLabel(no?: number): string {
+  if (!no) return '手工章节'
+  const b = (chapters.value?.batches ?? []).find((x) => x.no === no)
+  return b ? `第 ${b.no} 批 · ${b.range_label}` : `第 ${no} 批`
+}
 function isVolStart(idx: number): boolean {
   const items = chapters.value?.items ?? []
   return idx === 0 || items[idx - 1].volume !== items[idx].volume
@@ -739,7 +754,7 @@ watch(selected, () => {
               <button
                 class="btn btn-text btn-sm ch-add"
                 :disabled="!chapters?.plan_confirmed || !!generatingStage"
-                :title="chapters?.plan_confirmed ? '在章目录末尾新增一章' : '先确认「章目录」环节'"
+                :title="chapters?.plan_confirmed ? (rollingMode ? '手工新增一章（只进章节索引）' : '在章目录末尾新增一章') : '先确认「章目录」环节'"
                 @click="openAddChapter"
               >
                 ＋ 新增章节
@@ -747,6 +762,7 @@ watch(selected, () => {
             </div>
             <div class="ch-list">
               <template v-for="(it, idx) in chapters?.items ?? []" :key="it.no">
+                <div v-if="isBatchStart(idx)" class="ch-batch">{{ batchLabel(it.batch_no) }}</div>
                 <div v-if="isVolStart(idx)" class="ch-vol">第 {{ it.volume }} 卷</div>
                 <button
                   class="ch-item"
@@ -759,7 +775,30 @@ watch(selected, () => {
                   <span class="ch-name">{{ it.title }}</span>
                 </button>
               </template>
-              <div v-if="!chapters || !chapters.items.length" class="side-note">还没有章目录，请先回工作台确认「章目录」。</div>
+              <div v-if="!chapters || !chapters.items.length" class="side-note">
+                {{ rollingMode ? '还没有章目录：先去工作台完成第 1 批分章规划（第 1–30 章）。' : '还没有章目录，请先回工作台确认「章目录」。' }}
+              </div>
+            </div>
+            <div
+              v-if="rollingMode && (activeBatch || nextRange)"
+              class="ch-batch-strip"
+              :class="{ warn: activeBatch?.status === 'blocked', wait: activeBatch?.status === 'awaiting_confirm', upcoming: !activeBatch }"
+            >
+              <template v-if="activeBatch">
+                <span v-if="activeBatch.status === 'blocked'">
+                  第 {{ activeBatch.no }} 批（{{ activeBatch.range_label }}）被 G02 拦截，待处理；已规划章节不受影响。
+                </span>
+                <span v-else>
+                  第 {{ activeBatch.no }} 批（{{ activeBatch.range_label }}）分章规划待确认；已规划章节仍可正常写作。
+                </span>
+                <router-link :to="workspaceLink" class="link-btn">
+                  去工作台{{ activeBatch.status === 'blocked' ? '处理' : '确认' }} →
+                </router-link>
+              </template>
+              <template v-else-if="nextRange">
+                <span>已规划到第 {{ chapters?.planned_total ?? chapters?.total ?? 0 }} 章；接下来第 {{ nextRange.start }}–{{ nextRange.end }} 章尚未排期。</span>
+                <router-link :to="workspaceLink" class="link-btn">去工作台排下一批 →</router-link>
+              </template>
             </div>
           </section>
         </aside>
@@ -1028,6 +1067,20 @@ watch(selected, () => {
                   <span class="next-dot"></span>第 {{ chapterNo }} 章已定稿 ✓ 下一章：
                   <button class="link-btn" @click="selectChapter(detail.next!.no)">第 {{ detail.next!.no }} 章《{{ detail.next!.title }}》→</button>
                 </template>
+                <template v-else-if="rollingMode && activeBatch">
+                  <span class="next-dot"></span>当前已规划的章节目录已到最后一章，已定稿 ✓
+                  <template v-if="activeBatch.status === 'blocked'">
+                    第 {{ activeBatch.no }} 批（{{ activeBatch.range_label }}）被 G02 拦截，待处理：
+                  </template>
+                  <template v-else>
+                    第 {{ activeBatch.no }} 批（{{ activeBatch.range_label }}）分章规划待确认：
+                  </template>
+                  <router-link :to="workspaceLink" class="link-btn">去工作台{{ activeBatch.status === 'blocked' ? '处理' : '确认' }} →</router-link>
+                </template>
+                <template v-else-if="rollingMode && nextRange">
+                  <span class="next-dot"></span>当前已规划的 {{ chapters?.total ?? 0 }} 章已到最后一章，已定稿 ✓ 下一批第 {{ nextRange.start }}–{{ nextRange.end }} 章尚未排期：
+                  <router-link :to="workspaceLink" class="link-btn">去工作台排下一批 →</router-link>
+                </template>
                 <template v-else>
                   <span class="next-dot"></span>这是章目录里的最后一章，已定稿 ✓
                   <router-link :to="workspaceLink" class="link-btn">回工作台 →</router-link>
@@ -1145,8 +1198,12 @@ watch(selected, () => {
       <div class="modal add-modal" role="dialog" aria-modal="true" aria-label="新增章节">
         <button class="modal-close" aria-label="关闭" :disabled="adding" @click="showAddChapter = false">✕</button>
         <span class="eyebrow">新增章节</span>
-        <h2 class="modal-title">在章目录末尾加一章</h2>
-        <p class="modal-sub">
+        <h2 class="modal-title">{{ rollingMode ? '手工新增一章' : '在章目录末尾加一章' }}</h2>
+        <p v-if="rollingMode" class="modal-sub">
+          滚动分章模式下，手工新增的章节只写入章节索引（<span class="mono">chapters.json</span>），不改动当前批次的
+          <span class="mono">05-plan-chapters.md</span>；下一批分章规划会自动跳过已占用的章号。新增后同样可以写章框架 → 初稿 → 审查 → 定稿。
+        </p>
+        <p v-else class="modal-sub">
           新章节会追加到章目录产物（<span class="mono">05-plan-chapters.md</span>）和章节索引里，之后可以写章框架 → 初稿 → 审查 → 定稿。
         </p>
         <form @submit.prevent="submitAddChapter">
@@ -1158,7 +1215,9 @@ watch(selected, () => {
           <input id="add-hook" v-model="addHook" class="input" maxlength="120" placeholder="悬念" :disabled="adding" />
           <div v-if="addErr" class="error-text">{{ addErr }}</div>
           <div class="modal-foot">
-            <span class="hint">新增后会自动跳到新章节的章框架页；章目录的缺口编号不会被改动。</span>
+            <span class="hint">
+              {{ rollingMode ? '新增后会自动跳到新章节的章框架页；不会改写当前批次产物。' : '新增后会自动跳到新章节的章框架页；章目录的缺口编号不会被改动。' }}
+            </span>
             <button type="button" class="btn btn-ghost" :disabled="adding" @click="showAddChapter = false">取消</button>
             <button type="submit" class="btn btn-primary" :disabled="adding || !addTitle.trim()">
               {{ adding ? '新增中…' : '新增章节 →' }}
@@ -2126,5 +2185,42 @@ watch(selected, () => {
     margin-left: 0;
     width: 100%;
   }
+}
+
+/* 滚动分章：目录批次分隔与提示条 */
+.ch-batch {
+  margin: 10px 0 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px dashed var(--line-strong);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+  letter-spacing: 0.2px;
+}
+.ch-batch-strip {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ch-batch-strip.wait {
+  border-color: rgba(190, 140, 40, 0.45);
+  background: rgba(190, 140, 40, 0.08);
+}
+.ch-batch-strip.warn {
+  border-color: rgba(180, 70, 60, 0.45);
+  background: rgba(180, 70, 60, 0.07);
+}
+.ch-batch-strip.upcoming {
+  border-style: dashed;
 }
 </style>

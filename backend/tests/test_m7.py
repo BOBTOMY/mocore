@@ -226,7 +226,7 @@ def test_m7_auto_confirm_full_chapters(client, monkeypatch):
     ch1 = c.get(f"/api/projects/{pid}/chapters/1").json()
     assert ch1["current_stage"] == "done" and all(s["status"] == "confirmed" for s in ch1["stages"])
     lst = c.get(f"/api/projects/{pid}/chapters").json()
-    assert lst["total"] == 19 and lst["finalized"] == 1
+    assert lst["total"] == 30 and lst["finalized"] == 1
     usage = [json.loads(x) for x in (book_dir / ".mocore" / "usage.jsonl").read_text("utf-8").strip().splitlines()]
     assert len([u for u in usage if u.get("stage") == "draft"]) == 1
     assert (book_dir / "chapters" / "0001-碎玉牌" / "final.md").is_file()

@@ -164,6 +164,28 @@ export interface GateInfo {
   notices?: GateInfo[]
 }
 
+export interface BatchBrief {
+  no: number
+  start: number
+  end: number
+  range_label: string
+  status?: string
+  rev?: number
+  file?: string | null
+  model?: { provider: string; model: string } | null
+  word_count?: number
+  created_at?: string | null
+  confirmed_at?: string | null
+}
+
+export interface BatchRange {
+  batch_no: number
+  start: number
+  end: number
+  range_label: string
+  pending: boolean
+}
+
 export interface StageInfo {
   id: string
   name: string
@@ -179,6 +201,7 @@ export interface StageInfo {
   error: string | null
   has_artifact: boolean
   is_current: boolean
+  batch?: BatchBrief | null
 }
 
 export interface AnchorState {
@@ -207,6 +230,7 @@ export interface Artifact {
   updated_at: string | null
   gate: GateInfo | null
   error?: string | null
+  batch?: BatchBrief | null
 }
 
 export interface TestResult {
@@ -303,6 +327,8 @@ export interface ChapterItem {
   has_frame: boolean
   word_count: number
   final_word_count: number
+  batch_no?: number
+  source?: string
 }
 
 export interface ChaptersList {
@@ -312,6 +338,11 @@ export interface ChaptersList {
   finalized: number
   current_stage: string
   items: ChapterItem[]
+  mode?: 'rolling' | 'legacy'
+  batches?: BatchBrief[]
+  active_batch?: BatchBrief | null
+  next_range?: BatchRange | null
+  planned_total?: number
 }
 
 export interface ChapterDetail {
@@ -490,6 +521,7 @@ export interface AutoNextStep {
   chapter_title: string | null
   status: string
   action: 'generate' | 'await_confirm' | 'blocked' | 'needs_human' | 'busy'
+  batch?: { no: number; start: number; end: number; range_label: string } | null
 }
 
 export interface AutoStatus {

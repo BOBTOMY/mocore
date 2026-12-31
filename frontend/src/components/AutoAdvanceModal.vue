@@ -15,6 +15,7 @@ interface StepRow {
   name: string
   chapter: number | null
   chapterTitle: string | null
+  batchLabel?: string
   status: RowStatus
   wordCount: number
   gateMsg: string
@@ -55,13 +56,17 @@ const pct = computed(() => {
 
 const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
 
-function stepLabel(s: { kind: string; name: string; chapter: number | null; chapterTitle: string | null }): string {
-  if (s.kind === 'stage') return `开书 · ${s.name}`
+function stepLabel(s: { kind: string; name: string; chapter: number | null; chapterTitle: string | null; batchLabel?: string }): string {
+  if (s.kind === 'stage') return s.batchLabel ? `开书 · ${s.name} · ${s.batchLabel}` : `开书 · ${s.name}`
   return `第 ${s.chapter} 章${s.chapterTitle ? `《${s.chapterTitle}》` : ''} · ${s.name}`
 }
 
+function batchLabelOf(batch?: { range_label?: string } | null): string {
+  return batch?.range_label ? `第 ${String(batch.range_label).replace(/^第\s*/, '')}` : ''
+}
+
 function nextLabel(n: AutoNextStep): string {
-  return stepLabel({ kind: n.kind, name: n.name, chapter: n.chapter, chapterTitle: n.chapter_title })
+  return stepLabel({ kind: n.kind, name: n.name, chapter: n.chapter, chapterTitle: n.chapter_title, batchLabel: batchLabelOf(n.batch) })
 }
 
 function nextActionText(n: AutoNextStep): string {
@@ -150,6 +155,7 @@ async function start() {
             name: String(data.name),
             chapter: data.chapter ?? null,
             chapterTitle: data.chapter_title ?? null,
+            batchLabel: batchLabelOf(data.batch),
             status: 'running',
             wordCount: 0,
             gateMsg: '',
@@ -179,6 +185,7 @@ async function start() {
               name: String(data.name),
               chapter: data.chapter ?? null,
               chapterTitle: data.chapter_title ?? null,
+              batchLabel: batchLabelOf(data.batch),
               status: 'confirmed',
               wordCount: 0,
               gateMsg: '',

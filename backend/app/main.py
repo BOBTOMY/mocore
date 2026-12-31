@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db
-from .api import auth, auto, chapters, export, importer, ledger, meta, models, pipeline, polish, projects, rules, snapshots
+from .api import auth, auto, chapter_plans, chapters, export, importer, ledger, meta, models, pipeline, polish, projects, rules, snapshots
 from .api import settings as settings_api
 from .core.config import APP_NAME, APP_VERSION, settings
 from .services.model_store import migrate_legacy_models
@@ -55,6 +55,7 @@ api.include_router(settings_api.router)
 api.include_router(models.router)
 api.include_router(pipeline.router)
 api.include_router(chapters.router)
+api.include_router(chapter_plans.router)
 api.include_router(ledger.router)
 api.include_router(export.router)
 api.include_router(rules.router)

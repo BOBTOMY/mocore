@@ -214,7 +214,7 @@ def _headings(content: str) -> list[str]:
 
 
 def _check_g02_volumes(content: str) -> dict[str, Any]:
-    """规划缺项门控（分卷架构）：分卷总览 / 每卷目标 / 卷末高潮 / 主线方向 / 伏笔边界，正文 ≥ 300 字。"""
+    """规划缺项门控（分卷架构）：分卷总览 / 每卷目标 / 卷末高潮 / 主线方向 / 伏笔边界 / 卷级期待清单（≤ 5 行），正文 ≥ 300 字。"""
     headings = _headings(content)
     checks: list[tuple[str, Any]] = [
         ("分卷总览", lambda h: "分卷" in h or "卷目" in h),
@@ -222,8 +222,15 @@ def _check_g02_volumes(content: str) -> dict[str, Any]:
         ("卷末高潮", lambda h: "高潮" in h),
         ("主线方向", lambda h: "主线" in h),
         ("伏笔边界", lambda h: "伏笔" in h),
+        ("卷级期待清单", lambda h: "期待" in h),
     ]
     missing = [label for label, fn in checks if not any(fn(h) for h in headings)]
+    exp = _extract_heading_section(content, lambda h: h.startswith("#") and "期待" in h)
+    exp_lines = [ln for ln in exp.splitlines() if re.sub(r"^[\s\-\*\u2022\d.、:：)）]+", "", ln).strip()]
+    if exp and not exp_lines:
+        missing.append("卷级期待清单为空")
+    if exp and len(exp_lines) > 5:
+        missing.append(f"卷级期待清单超过 5 行（当前 {len(exp_lines)} 行）")
     if _word_count(content) < 300:
         missing.append("内容过短（不足 300 字）")
     if missing:
@@ -232,9 +239,9 @@ def _check_g02_volumes(content: str) -> dict[str, Any]:
             "name": "规划缺项",
             "ok": False,
             "missing": missing,
-            "message": f"分卷架构缺少必填小节：{'、'.join(missing)}。已停留在本环节，可以补全后重新生成。",
+            "message": f"分卷架构缺少必填小节或不符合要求：{'、'.join(missing)}。已停留在本环节，可以补全后重新生成。",
         }
-    return {"id": "G02", "name": "规划缺项", "ok": True, "missing": [], "message": "G02 通过：分卷架构必填小节齐全"}
+    return {"id": "G02", "name": "规划缺项", "ok": True, "missing": [], "message": "G02 通过：分卷架构必填小节齐全，卷级期待清单不超过 5 行"}
 
 
 def _check_g02_chapters(content: str) -> dict[str, Any]:
@@ -325,8 +332,8 @@ def _lock_style_anchor(project_id: str, content: str, now: str) -> None:
     _write_anchor(project_id, "style", "concept", section, now)
 
 
-def _write_plan_expectations(project_id: str, content: str, now: str) -> None:
-    """确认章目录时，把「卷级期待清单」单独写成 stages/06-plan-expectations.md。"""
+def _write_plan_expectations(project_id: str, content: str, now: str, source: str = "plan_volumes") -> None:
+    """确认分卷架构时，把「卷级期待清单」单独写成 stages/06-plan-expectations.md（旧版章目录确认时也会补写）。"""
     section = _extract_heading_section(content, lambda h: h.startswith("#") and "期待" in h)
     if not section:
         return
@@ -334,7 +341,7 @@ def _write_plan_expectations(project_id: str, content: str, now: str) -> None:
         "stage": "plan_expectations",
         "title": "卷级期待清单",
         "status": "confirmed",
-        "source": "plan_chapters",
+        "source": source,
         "updated_at": now,
         "word_count": _word_count(section),
     }
@@ -354,8 +361,10 @@ def _lock_anchors_for(project_id: str, stage: str, content: str, now: str) -> No
         foreshadow = _extract_heading_section(content, lambda h: h.startswith("#") and "伏笔" in h)
         _write_anchor(project_id, "mainline", "plan_volumes", mainline, now)
         _write_anchor(project_id, "foreshadow", "plan_volumes", foreshadow, now)
+        _write_plan_expectations(project_id, content, now, source="plan_volumes")
     elif stage == "plan_chapters":
-        _write_plan_expectations(project_id, content, now)
+        # 兼容旧版全书章目录（legacy）：期待清单仍从旧章目录产物里抽一次
+        _write_plan_expectations(project_id, content, now, source="plan_chapters")
         # 解析章目录，生成章节索引（.mocore/chapters.json），供章节工作区逐章推进
         from . import chapters as chapters_svc
 
@@ -379,7 +388,7 @@ def get_artifact(project_id: str, stage: str) -> dict[str, Any]:
     raw = _read_artifact_raw(project_id, stage)
     title = STAGE_FILES[stage][1]
     if raw is None:
-        return {
+        out = {
             "stage": stage,
             "title": title,
             "exists": False,
@@ -392,20 +401,32 @@ def get_artifact(project_id: str, stage: str) -> dict[str, Any]:
             "gate": cur.get("gate"),
             "error": cur.get("error"),
         }
-    meta = raw["meta"]
-    return {
-        "stage": stage,
-        "title": title,
-        "exists": True,
-        "status": cur.get("status"),
-        "content": raw["content"],
-        "word_count": _word_count(raw["content"]),
-        "rev": int(meta.get("rev") or cur.get("rev") or 1),
-        "model": meta.get("model") or cur.get("model"),
-        "updated_at": meta.get("updated_at") or cur.get("updated_at"),
-        "gate": cur.get("gate"),
-        "error": cur.get("error"),
-    }
+    else:
+        meta = raw["meta"]
+        out = {
+            "stage": stage,
+            "title": title,
+            "exists": True,
+            "status": cur.get("status"),
+            "content": raw["content"],
+            "word_count": _word_count(raw["content"]),
+            "rev": int(meta.get("rev") or cur.get("rev") or 1),
+            "model": meta.get("model") or cur.get("model"),
+            "updated_at": meta.get("updated_at") or cur.get("updated_at"),
+            "gate": cur.get("gate"),
+            "error": cur.get("error"),
+        }
+        if stage == "plan_chapters" and meta.get("start_chapter") is not None:
+            try:
+                out["batch"] = {
+                    "no": int(meta.get("batch_no") or 1),
+                    "start": int(meta["start_chapter"]),
+                    "end": int(meta["end_chapter"]),
+                    "range_label": meta.get("range_label") or f"第 {int(meta['start_chapter'])}–{int(meta['end_chapter'])} 章",
+                }
+            except (TypeError, ValueError):
+                pass
+    return out
 
 
 def get_pipeline(project_id: str) -> dict[str, Any]:
@@ -419,24 +440,36 @@ def get_pipeline(project_id: str) -> dict[str, Any]:
     for idx, sid in enumerate(STAGES):
         st = state["stages"][sid]
         implemented = sid in STAGE_FILES
-        stages.append(
-            {
-                "id": sid,
-                "name": STAGE_NAMES[sid],
-                "order": idx,
-                "scope": "book" if sid in ("idea", "concept", "character_seed", "plan_volumes", "plan_chapters") else "chapter",
-                "implemented": implemented,
-                "status": st.get("status", "pending"),
-                "rev": st.get("rev"),
-                "model": st.get("model"),
-                "updated_at": st.get("updated_at"),
-                "confirmed_at": st.get("confirmed_at"),
-                "gate": st.get("gate"),
-                "error": st.get("error"),
-                "has_artifact": bool(implemented and _artifact_path(project_id, sid).is_file()),
-                "is_current": sid == current,
-            }
-        )
+        entry: dict[str, Any] = {
+            "id": sid,
+            "name": STAGE_NAMES[sid],
+            "order": idx,
+            "scope": "book" if sid in ("idea", "concept", "character_seed", "plan_volumes", "plan_chapters") else "chapter",
+            "implemented": implemented,
+            "status": st.get("status", "pending"),
+            "rev": st.get("rev"),
+            "model": st.get("model"),
+            "updated_at": st.get("updated_at"),
+            "confirmed_at": st.get("confirmed_at"),
+            "gate": st.get("gate"),
+            "error": st.get("error"),
+            "has_artifact": bool(implemented and _artifact_path(project_id, sid).is_file()),
+            "is_current": sid == current,
+        }
+        if sid == "plan_chapters":
+            art = _read_artifact_raw(project_id, "plan_chapters") if entry["has_artifact"] else None
+            if art is not None and art["meta"].get("start_chapter") is not None:
+                try:
+                    entry["batch"] = {
+                        "no": int(art["meta"].get("batch_no") or 1),
+                        "start": int(art["meta"]["start_chapter"]),
+                        "end": int(art["meta"]["end_chapter"]),
+                        "range_label": art["meta"].get("range_label")
+                        or f"第 {int(art['meta']['start_chapter'])}–{int(art['meta']['end_chapter'])} 章",
+                    }
+                except (KeyError, TypeError, ValueError):
+                    pass
+        stages.append(entry)
     anchors = {
         kind: (projects_svc.project_dir(project_id) / "anchors" / f"{kind}.md").is_file() for kind in ANCHOR_KINDS
     }
@@ -490,6 +523,11 @@ def prepare_generate(project_id: str, stage: str, action: str, message: str) -> 
         raise PipelineError(404, "环节不存在")
     if stage not in STAGE_FILES:
         raise PipelineError(422, f"「{STAGE_NAMES.get(stage, stage)}」环节将在后续版本开放；当前已开放「构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录」。")
+    if stage == "plan_chapters":
+        from . import chapter_plans
+
+        if chapter_plans.detect_mode(project_id) == "rolling":
+            return chapter_plans.prepare_generate(project_id, action, message)
 
     key = f"{project_id}:{stage}"
     state = _load_state(project_id)
@@ -582,6 +620,12 @@ def prepare_generate(project_id: str, stage: str, action: str, message: str) -> 
 
 async def run_generation(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
     """执行一次生成，产出 SSE 事件字典（event/data）。"""
+    if prep.get("kind") == "chapter_batch":
+        from . import chapter_plans
+
+        async for event in chapter_plans.run_generation(prep):
+            yield event
+        return
     project_id: str = prep["project_id"]
     stage: str = prep["stage"]
     key = f"{project_id}:{stage}"
@@ -712,6 +756,11 @@ def confirm_stage(project_id: str, stage: str) -> dict[str, Any]:
         raise PipelineError(404, "环节不存在")
     if stage not in STAGE_FILES:
         raise PipelineError(422, f"「{STAGE_NAMES.get(stage, stage)}」环节将在后续版本开放")
+    if stage == "plan_chapters":
+        from . import chapter_plans
+
+        if chapter_plans.detect_mode(project_id) == "rolling":
+            return chapter_plans.confirm(project_id)
 
     state = _load_state(project_id)
     cur = state["stages"][stage]
@@ -754,6 +803,11 @@ def save_manual_edit(project_id: str, stage: str, content: str, rev: int | None 
         raise PipelineError(404, "环节不存在")
     if stage not in STAGE_FILES:
         raise PipelineError(422, f"「{STAGE_NAMES.get(stage, stage)}」环节将在后续版本开放")
+    if stage == "plan_chapters":
+        from . import chapter_plans
+
+        if chapter_plans.detect_mode(project_id) == "rolling":
+            return chapter_plans.save_manual_edit(project_id, content, rev)
 
     state = _load_state(project_id)
     cur = state["stages"][stage]

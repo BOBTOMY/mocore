@@ -5,6 +5,7 @@ import {
   api,
   streamSSE,
   type Artifact,
+  type BatchBrief,
   type ChaptersList,
   type LedgerSummary,
   type PipelineInfo,
@@ -64,6 +65,38 @@ const savingEdit = ref(false)
 const stages = computed<StageInfo[]>(() => pipeline.value?.stages ?? [])
 const selectedInfo = computed<StageInfo | null>(() => stages.value.find((s) => s.id === selected.value) ?? null)
 const selectedArtifact = computed<Artifact | null>(() => artifacts[selected.value] ?? null)
+
+/* 滚动分章（每批 30 章）：批次条、已确认批次预览 */
+interface BatchDetail extends BatchBrief {
+  content: string
+  updated_at?: string | null
+}
+const batchPreview = ref<BatchDetail | null>(null)
+const batchPreviewLoading = ref<number | null>(null)
+const rollingMode = computed(() => chaptersList.value?.mode === 'rolling')
+const batchHistory = computed<BatchBrief[]>(() => chaptersList.value?.batches ?? [])
+const selectedBatch = computed<BatchBrief | null>(() => selectedArtifact.value?.batch ?? selectedInfo.value?.batch ?? null)
+const activeBatch = computed<BatchBrief | null>(() => chaptersList.value?.active_batch ?? null)
+const nextRange = computed(() => chaptersList.value?.next_range ?? null)
+
+async function previewBatch(no: number) {
+  if (batchPreviewLoading.value !== null) return
+  batchPreviewLoading.value = no
+  try {
+    batchPreview.value = await api<BatchDetail>(`/projects/${projectId.value}/chapter-plans/${no}`)
+  } catch (e) {
+    flash((e as Error).message, true)
+  } finally {
+    batchPreviewLoading.value = null
+  }
+}
+
+function batchStatusText(status?: string): string {
+  if (status === 'confirmed') return '已确认'
+  if (status === 'blocked') return '被拦截'
+  if (status === 'awaiting_confirm') return '待确认'
+  return status || ''
+}
 
 /* 局部打磨：选中正文片段 → 浮动工具条 → 停靠面板（讨论 / 改写 / 修改清单） */
 const contentWrapEl = ref<HTMLElement | null>(null)
@@ -132,16 +165,16 @@ const STAGE_INTRO: Record<string, string> = {
   character_seed:
     '把深化稿里的主角与核心配角落成「人物种子」：每个人写清不变特征与可变表现，再定下对手与人物关系张力。确认后锁定为本书的人物基准。',
   plan_volumes:
-    '把全书拆成 3–6 卷：分卷总览、每卷目标、卷末高潮，并锁定「主线方向」与「伏笔边界」两条锚点。必填小节缺一项会被 G02 拦下。',
+    '把全书拆成 3–6 卷：分卷总览、每卷目标、卷末高潮、主线方向、伏笔边界，并列出最多 5 行的「卷级期待清单」。必填小节缺一项、期待清单为空或超过 5 行，都会被 G02 拦下。',
   plan_chapters:
-    '在分卷基础上排出章目录、看点分布，并列出最多 5 行的「卷级期待清单」。必填小节缺项、正文不足 400 字或期待清单超过 5 行，都会被 G02 拦下。',
+    '一次只排接下来 30 章（第 1 批第 1–30 章、第 2 批第 31–60 章…）：写本批目标、逐章分章规划、看点分布与批次交接。确认后这一批才写入章节目录，随后逐章写框架 → 初稿 → 审查 → 定稿；本批全部定稿后再回这里排下一批。章节不连续、标题/看点/钩子缺失或钩子类型不合法会被 G02 拦下。',
 }
 
 const CONFIRM_EFFECT: Record<string, string> = {
   concept: '锁定文风锚定卡',
   character_seed: '锁定人物基准',
-  plan_volumes: '锁定主线方向与伏笔边界',
-  plan_chapters: '写定卷级期待清单',
+  plan_volumes: '锁定主线方向与伏笔边界，并写定卷级期待清单',
+  plan_chapters: '写入章节目录，开始写这一批',
 }
 
 const EDITOR_PLACEHOLDER = '说说你的修改意见，例如：红海检测再具体一点，换个更落地的书名…'
@@ -149,8 +182,8 @@ const COMPOSER_PLACEHOLDER: Record<string, string> = {
   idea: '例如：金手指的代价再写清楚一点，目标读者再具体些…',
   concept: '例如：红海检测再具体一点，换个更落地的书名…',
   character_seed: '例如：主角的不变特征再狠一点，再加一个会倒戈的配角…',
-  plan_volumes: '例如：第二卷的对手太弱，把卷末高潮写得更具体…',
-  plan_chapters: '例如：第一卷前 3 章再快一点，期待清单压到 5 行以内…',
+  plan_volumes: '例如：第二卷的对手太弱，把卷末高潮写得更具体，期待清单压到 5 行以内…',
+  plan_chapters: '例如：第 35 章节奏太快，改成一次小兑现；第 40 章钩子换成危机…',
 }
 
 async function exportBook() {
@@ -253,6 +286,9 @@ function nextHint(id: string): string {
   const next = stages.value[idx + 1]
   const eff = CONFIRM_EFFECT[id]
   if (!next) return eff ? `确认后${eff}` : ''
+  if (id === 'plan_chapters' && rollingMode.value && isChapterStep(next)) {
+    return '确认后写入章节目录，进入章节工作区逐章推进；已确认的批次保持不变'
+  }
   const nextLabel = next.implemented ? `进入「${next.name}」` : `「${next.name}」将在后续版本开放`
   return eff ? `确认后${eff}，${nextLabel}` : `确认后${nextLabel}`
 }
@@ -360,7 +396,7 @@ function selectStage(s: StageInfo) {
   cancelEdit()
 }
 
-async function generate(stage: string, action: 'next' | 'revise', message = '') {
+async function generate(stage: string, action: 'next' | 'revise' | 'next_batch', message = '') {
   if (generatingStage.value) return
   const info = stages.value.find((s) => s.id === stage)
   if (!info?.implemented) return
@@ -402,6 +438,7 @@ async function generate(stage: string, action: 'next' | 'revise', message = '') 
       pipeline.value = await api<PipelineInfo>(`/projects/${projectId.value}/pipeline`)
       await loadArtifact(stage)
       project.value = await api<Project>(`/projects/${projectId.value}`)
+      chaptersList.value = await api<ChaptersList>(`/projects/${projectId.value}/chapters`)
     } catch {
       /* 刷新失败时保留当前界面状态 */
     }
@@ -532,6 +569,11 @@ async function saveEdit(stage: string) {
     editing.value = false
     editText.value = ''
     pipeline.value = await api<PipelineInfo>(`/projects/${projectId.value}/pipeline`)
+    try {
+      chaptersList.value = await api<ChaptersList>(`/projects/${projectId.value}/chapters`)
+    } catch {
+      /* ignore */
+    }
     flash(updated.status === 'blocked' ? '已保存，但门控仍未通过，请继续补齐缺项' : '已保存修改，门控已重新检查', updated.status === 'blocked')
   } catch (e) {
     flash((e as Error).message, true)
@@ -801,6 +843,9 @@ watch(selected, () => {
                     {{ selectedInfo.status === 'confirmed' ? '已确认 ✓' : selectedInfo.status === 'blocked' ? '被拦截' : '待确认' }}
                   </span>
                   <h2 class="card-title">{{ selectedArtifact.title }}</h2>
+                  <span v-if="selectedInfo.id === 'plan_chapters' && selectedBatch" class="batch-head-badge">
+                    第 {{ selectedBatch.no }} 批 · {{ selectedBatch.range_label }}
+                  </span>
                   <span class="card-meta">
                     <template v-if="selectedArtifact.model">{{ providerName(selectedArtifact.model.provider) }} · {{ selectedArtifact.model.model }} · </template>
                     {{ selectedArtifact.word_count }} 字 · 第 {{ selectedArtifact.rev }} 版
@@ -815,6 +860,45 @@ watch(selected, () => {
                   >
                     ✎ 局部打磨<span v-if="pendingCount" class="polish-count">{{ pendingCount }}</span>
                   </button>
+                </div>
+
+                <!-- 滚动分章：批次历史 + 排下一批 -->
+                <div v-if="selectedInfo.id === 'plan_chapters' && rollingMode" class="batch-strip">
+                  <div class="batch-strip-row">
+                    <span class="batch-strip-label">分章批次</span>
+                    <button
+                      v-for="b in batchHistory"
+                      :key="b.no"
+                      class="batch-chip"
+                      :class="[b.status, { active: selectedBatch?.no === b.no }]"
+                      :disabled="!!generatingStage || batchPreviewLoading !== null"
+                      :title="`预览第 ${b.no} 批（${b.range_label}）存档`"
+                      @click="previewBatch(b.no)"
+                    >
+                      第 {{ b.no }} 批 · {{ b.range_label }}
+                      <i>{{ batchStatusText(b.status) }}</i>
+                    </button>
+                    <span v-if="!batchHistory.length" class="batch-empty">还没有批次：第 1 批将覆盖第 1–30 章</span>
+                  </div>
+                  <div class="batch-strip-note">
+                    <template v-if="activeBatch && activeBatch.status === 'blocked'">
+                      第 {{ activeBatch.no }} 批（{{ activeBatch.range_label }}）被 G02 拦截，请先重新生成或手动编辑补齐；已确认批次的章节不受影响。
+                    </template>
+                    <template v-else-if="activeBatch">
+                      第 {{ activeBatch.no }} 批（{{ activeBatch.range_label }}）待确认：确认前不计入章节目录，已确认批次的章节仍可正常写作；确认或提意见后再排下一批。
+                    </template>
+                    <template v-else-if="nextRange">
+                      <span>已确认 {{ batchHistory.filter((b) => b.status === 'confirmed').length }} 批，章节目录共 {{ chaptersList?.planned_total ?? 0 }} 章。</span>
+                      <button
+                        class="btn btn-ghost btn-sm"
+                        :disabled="!!generatingStage || confirming"
+                        :title="`只排第 ${nextRange.start}–${nextRange.end} 章这一批，写完再排下一批`"
+                        @click="generate('plan_chapters', 'next_batch')"
+                      >
+                        ＋ 排下一批（{{ nextRange.range_label }}）
+                      </button>
+                    </template>
+                  </div>
                 </div>
 
                 <template v-if="editing && selectedInfo.status !== 'confirmed'">
@@ -955,6 +1039,25 @@ watch(selected, () => {
       @rewrite="openPolishFromBar('rewrite')"
       @clear="clearSel"
     />
+
+    <div v-if="batchPreview" class="batch-modal-mask" @click.self="batchPreview = null">
+      <div class="batch-modal" role="dialog" aria-modal="true" :aria-label="`第 ${batchPreview.no} 批分章规划`">
+        <div class="batch-modal-head">
+          <span class="eyebrow">分章规划存档</span>
+          <h3>第 {{ batchPreview.no }} 批 · {{ batchPreview.range_label }}</h3>
+          <span class="batch-chip" :class="batchPreview.status">{{ batchStatusText(batchPreview.status) }}</span>
+          <span class="batch-modal-meta">{{ batchPreview.word_count ?? 0 }} 字 · 第 {{ batchPreview.rev ?? 1 }} 版</span>
+          <button class="modal-close batch-modal-close" aria-label="关闭" @click="batchPreview = null">✕</button>
+        </div>
+        <div class="batch-modal-body">
+          <MdView :content="batchPreview.content || ''" />
+        </div>
+        <div class="batch-modal-foot">
+          <span class="batch-modal-hint">存档只读预览；如需修改，请关闭后在卡片正文里编辑或局部打磨当前批次。</span>
+          <button class="btn btn-ghost btn-sm" @click="batchPreview = null">关闭</button>
+        </div>
+      </div>
+    </div>
 
     <transition name="fade">
       <div v-if="toast" class="toast" :class="{ bad: toastBad }">{{ toast }}</div>
@@ -1675,5 +1778,175 @@ watch(selected, () => {
     margin-left: 0;
     width: 100%;
   }
+}
+
+/* 滚动分章：批次徽标、批次条与存档预览 */
+.batch-head-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.batch-strip {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.batch-strip-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.batch-strip-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-2);
+  margin-right: 2px;
+}
+.batch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.batch-chip:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.batch-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.batch-chip i {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.batch-chip.confirmed {
+  border-color: rgba(46, 125, 91, 0.35);
+  background: rgba(46, 125, 91, 0.08);
+}
+.batch-chip.confirmed i {
+  color: var(--jade);
+}
+.batch-chip.awaiting_confirm {
+  border-color: rgba(190, 140, 40, 0.45);
+  background: rgba(190, 140, 40, 0.1);
+}
+.batch-chip.blocked {
+  border-color: rgba(180, 70, 60, 0.45);
+  background: rgba(180, 70, 60, 0.08);
+}
+.batch-chip.active {
+  box-shadow: 0 0 0 2px var(--line-strong);
+  font-weight: 600;
+}
+.batch-empty {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.batch-strip-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+.batch-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(24, 20, 16, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.batch-modal {
+  width: min(860px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(24, 20, 16, 0.25);
+  overflow: hidden;
+}
+.batch-modal-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.batch-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+.batch-modal-meta {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.batch-modal-close {
+  margin-left: auto;
+  position: static;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 15px;
+  cursor: pointer;
+}
+.batch-modal-close:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.batch-modal-body {
+  padding: 16px 22px;
+  overflow-y: auto;
+  flex: 1;
+  line-height: 1.75;
+}
+.batch-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.batch-modal-hint {
+  flex: 1;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 </style>

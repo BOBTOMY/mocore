@@ -172,60 +172,95 @@ VOLUMES_FULL = """# 分卷架构：洗冤杂役
 禁止提前泄露的信息：
 - 玉符真正的来历，第三卷之前不得点破。
 - 赵衡背后还有谁，第二卷之前只能给暗示。
-"""
-
-CHAPTERS_BAD = """# 章目录：洗冤杂役
-
-## 章目录
-第一卷（第 1–30 章）：
-第 1 章 碎玉牌｜管事徒弟的考卷被调包｜反转
-第 2 章 水房旧纸｜残页上的卷宗编号被人改过｜悬念
-第 3 章 小考作废｜当众用条文作废长老亲信的资格｜期待
-第 4 章 挑水三十担｜赵衡以以下犯上罚他｜危机
-第 5 章 灶房夜话｜林照第一次递来半张旧卷宗｜悬置
-
-## 看点分布
-第一卷每 3 章一次大兑现：第 3 章小考作废、第 6 章重验考卷、第 9 章外门名额、第 12 章水房对质、第 15 章名册对不上、第 18 章当众验卷、第 21 章旧卷宗、第 24 章林照倒戈、第 27 章赵衡失态、第 30 章卷末高潮。
 
 ## 卷级期待清单
-- 当众验卷反杀｜第 1 卷 第 18 章
-- 师兄冤案旧卷宗现身｜第 1 卷 第 21 章
+- 当众验卷反杀｜第 1 卷 第 9 章
 - 林照倒戈作证｜第 2 卷 第 52 章
-- 大比翻案｜第 3 卷 第 88 章
+- 大比当众翻案｜第 3 卷 第 88 章
 - 玉符来历揭晓｜第 3 卷 第 90 章
 - 幕后黑手现身｜第 3 卷 第 90 章
 """
 
-CHAPTERS_FULL = """# 章目录：洗冤杂役
+_HOOK_CYCLE = ("悬念", "反转", "期待", "危机", "悬置", "情绪")
+
+
+def _batch1_text() -> str:
+    """滚动分章第 1 批（第 1–30 章）合法夹具。"""
+    named = {
+        1: ("碎玉牌", "管事摔碎考核玉牌却栽赃沈昼", "反转"),
+        2: ("水房旧纸", "沈昼在水房发现被改过编号的旧卷宗残页", "悬念"),
+        3: ("小考作废", "当众用条文作废长老亲信的考核资格", "期待"),
+        4: ("挑水三十担", "赵衡借以下犯上罚他，沈昼咬牙接下", "危机"),
+        5: ("灶房夜话", "林照夜里递来半张旧卷宗", "悬置"),
+        6: ("重验考卷", "沈昼当众要求重验头名考卷", "反转"),
+        7: ("外门名额", "执事被迫补给他一个外门名额", "期待"),
+        8: ("名册对不上", "外门名册上少了沈昼的名字", "危机"),
+        9: ("当众验卷", "沈昼在放榜日掀出调包铁证", "反转"),
+        10: ("外门第一课", "沈昼入外门，被师兄旧友认出", "悬念"),
+    }
+    lines = [
+        "# 分章规划：第 1–30 章",
+        "",
+        "## 本批目标",
+        "第一卷前三十章：沈昼从灶房杂役翻身进入外门，埋下考核调包案的第一条线索，第 30 章卷末小高潮当众打脸赵衡。",
+        "",
+        "## 分章规划",
+        "### 第一卷 灶火重燃",
+    ]
+    for no in range(1, 31):
+        if no in named:
+            title, point, hook = named[no]
+        else:
+            title = f"灶房风波{no}"
+            point = f"沈昼在第 {no} 章化解一次小压迫并留一条新线索"
+            hook = _HOOK_CYCLE[(no + 1) % len(_HOOK_CYCLE)]
+        lines.append(f"第 {no} 章 {title}｜{point}｜{hook}")
+    lines += [
+        "",
+        "## 看点分布",
+        "每 3 章一次小兑现，第 3、6、9、12、15、18、21、24、27、30 章为兑现点；第 30 章为卷末小高潮。",
+        "",
+        "## 批次交接",
+        "下一批从第 31 章开始：沈昼已入外门并拿到半张旧卷宗，赵衡开始反击，林照态度松动。",
+    ]
+    return "\n".join(lines)
+
+
+CHAPTERS_FULL = _batch1_text()
+
+CHAPTERS_BAD = """# 分章规划：第 1–30 章
+
+## 本批目标
+只写了目标，分章规划缺了大量章节。
+
+## 分章规划
+第 1 章 碎玉牌｜管事摔碎考核玉牌却栽赃沈昼｜反转
+第 2 章 水房旧纸｜沈昼在水房发现被改过编号的旧卷宗残页｜悬念
+第 3 章 小考作废｜当众用条文作废长老亲信的考核资格｜期待
+
+## 看点分布
+第 3 章一次小兑现。
+
+## 批次交接
+下一批从第 31 章开始。
+"""
+
+# 旧版全书目录夹具（legacy）：仅用于验证旧门控与旧项目兼容
+LEGACY_CHAPTERS = """# 章目录：洗冤杂役
 
 ## 章目录
 第一卷（第 1–30 章）：
 第 1 章 碎玉牌｜管事摔碎考核玉牌却栽赃沈昼｜反转
 第 2 章 水房旧纸｜沈昼在水房发现被改过编号的旧卷宗残页｜悬念
 第 3 章 小考作废｜当众用条文作废长老亲信的考核资格｜期待
-第 4 章 挑水三十担｜赵衡借以下犯上罚他，沈昼咬牙接下｜危机
-第 5 章 灶房夜话｜林照夜里递来半张旧卷宗｜悬置
-第 6 章 重验考卷｜沈昼当众要求重验头名考卷｜反转
-第 7 章 外门名额｜执事被迫补给他一个外门名额｜期待
-第 8 章 名册对不上｜外门名册上少了沈昼的名字｜危机
-第 9 章 当众验卷｜沈昼在放榜日掀出调包铁证｜反转
 第 10 章 外门第一课｜沈昼入外门，被师兄旧友认出｜悬念
-
-第二卷（第 31–60 章，关键节点章）：
 第 31 章 执法堂当差｜沈昼调入执法堂｜悬念
-第 38 章 卷宗编号｜旧案编号被人改过的痕迹｜反转
-第 45 章 林照的底牌｜林照亮出半张旧卷宗｜危机
-第 52 章 会审对质｜林照倒戈作证｜反转
-第 60 章 赵衡失态｜会审现场赵衡露出破绽｜期待
-
-第三卷（第 61–90 章，关键节点章）：
-第 61 章 大比开锣｜宗门大比开赛｜期待
-第 75 章 连过三关｜沈昼以杂役之身打进终场｜反转
-第 88 章 当众翻案｜终场翻案，师兄走出思过崖｜情绪
 第 90 章 玉符来历｜断口旧痕的来历揭晓｜悬置
 
 ## 看点分布
-第一卷：每 3 章一次大兑现，落在第 3、6、9 章；小看点分布在其余各章。第二卷：第 38、45、52、60 章为高潮点，其中第 52 章为卷内最大反转。第三卷：第 75、88、90 章为高潮点，第 88 章为全书最大情绪兑现。
+第一卷：每 3 章一次大兑现，落在第 3、6、9 章；其余各章安排小看点与线索铺垫，让读者每三章至少拿到一次明确兑现，同时把考核调包案的证据链一步一步铺开。
+第二卷：第 38、45、52、60 章为高潮点，其中第 52 章为卷内最大反转，林照在会审现场倒戈作证，赵衡当场失态。
+第三卷：第 75、88、90 章为高潮点，第 88 章为全书最大情绪兑现，沈昼以杂役之身当众翻案，师兄走出思过崖。
 
 ## 卷级期待清单
 - 当众验卷反杀｜第 1 卷 第 9 章
@@ -319,7 +354,7 @@ def test_m2_pipeline_five_stages(client, monkeypatch):
     gate_ev = [d for n, d in events if n == "gate"][-1]
     assert gate_ev["id"] == "G02" and gate_ev["name"] == "规划缺项" and gate_ev["ok"] is False
     missing = "、".join(gate_ev["missing"])
-    assert "卷末高潮" in missing and "主线方向" in missing and "伏笔边界" in missing
+    assert "卷末高潮" in missing and "主线方向" in missing and "伏笔边界" in missing and "卷级期待清单" in missing
     assert events[-1][1]["artifact"]["status"] == "blocked"
     # 被拦截不能确认
     assert c.post(f"/api/projects/{pid}/stages/plan_volumes/confirm").status_code == 409
@@ -346,16 +381,24 @@ def test_m2_pipeline_five_stages(client, monkeypatch):
     assert "kind: mainline" in mainline_md and "source: plan_volumes" in mainline_md and "一句话主线" in mainline_md
     assert "kind: foreshadow" in foreshadow_md and "禁止提前泄露" in foreshadow_md
     assert "伏笔边界" not in mainline_md and "主线方向" not in foreshadow_md
+    # 卷级期待清单在分卷架构确认时就写入（不再等到章目录）
+    exp_md = (book_dir / "stages" / "06-plan-expectations.md").read_text("utf-8")
+    assert "stage: plan_expectations" in exp_md and "source: plan_volumes" in exp_md and "当众验卷反杀" in exp_md
+    assert "## 卷级期待清单" not in exp_md or "当众验卷反杀" in exp_md
 
-    # 5) 章目录：期待清单超过 5 行 → G02 拦截
+    # 5) 分章规划（滚动分章）：第 1 批必须完整覆盖第 1–30 章 → 缺失章节被 G02 拦截
     events = _generate(c, pid, "plan_chapters", script, CHAPTERS_BAD)
     gate_ev = [d for n, d in events if n == "gate"][-1]
     assert gate_ev["id"] == "G02" and gate_ev["ok"] is False
-    assert any("超过 5 行" in m for m in gate_ev["missing"]), gate_ev
+    assert any("缺少" in m or "缺第" in m for m in gate_ev["missing"]), gate_ev
     assert events[-1][1]["artifact"]["status"] == "blocked"
     call = script["calls"][-1]
     assert "## 已确认的分卷架构（04-plan-volumes）" in call["messages"][-1]["content"]
+    assert "第 1–30 章" in call["messages"][-1]["content"]
     assert call["temperature"] == pytest.approx(0.6)
+    # 待确认/被拦截批次不进章节目录
+    ch = c.get(f"/api/projects/{pid}/chapters").json()
+    assert ch["mode"] == "rolling" and ch["total"] == 0 and ch["active_batch"]["start"] == 1
 
     # 手动编辑补齐：rev 乐观锁冲突 → 409；用正确 rev 保存 → 重新过门控转为待确认
     r = c.put(f"/api/projects/{pid}/stages/plan_chapters", json={"content": CHAPTERS_FULL, "rev": 99})
@@ -378,9 +421,14 @@ def test_m2_pipeline_five_stages(client, monkeypatch):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["project"]["current_stage"] == "chapter_frame"
+    assert body["batch"]["no"] == 1 and body["batch"]["start"] == 1 and body["batch"]["end"] == 30
+    # 期待清单仍来自分卷架构，确认分章规划不会覆盖它
     exp_md = (book_dir / "stages" / "06-plan-expectations.md").read_text("utf-8")
-    assert "stage: plan_expectations" in exp_md and "source: plan_chapters" in exp_md and "当众验卷反杀" in exp_md
-    assert "## 章目录" not in exp_md  # 只抽出期待清单这一节
+    assert "stage: plan_expectations" in exp_md and "source: plan_volumes" in exp_md and "当众验卷反杀" in exp_md
+    # 确认后批次进入章节目录
+    ch = c.get(f"/api/projects/{pid}/chapters").json()
+    assert ch["mode"] == "rolling" and ch["total"] == 30
+    assert ch["items"][0]["no"] == 1 and ch["items"][-1]["no"] == 30
 
     # 6) 流水线快照：五环节已确认，下一环节章框架尚未开放
     pipe = c.get(f"/api/projects/{pid}/pipeline").json()
@@ -414,16 +462,25 @@ def test_m2_gate_dispatch_and_anchor_rules(client, monkeypatch):
     assert svc._check_gate("character_seed", "随意") is None
     g = svc._check_gate("plan_volumes", "# 分卷架构\n\n## 分卷总览\n太短")
     assert g and g["id"] == "G02" and g["ok"] is False and "内容过短（不足 300 字）" in g["missing"]
-    g = svc._check_gate("plan_chapters", CHAPTERS_FULL)
-    assert g and g["id"] == "G02" and g["ok"] is True
-    # 5 行清单刚好通过，6 行不通过
-    six = CHAPTERS_FULL.replace("- 幕后黑手现身｜第 3 卷 第 90 章", "- 幕后黑手现身｜第 3 卷 第 90 章\n- 多出来的一条｜第 3 卷")
-    g = svc._check_gate("plan_chapters", six)
-    assert g and not g["ok"] and any("超过 5 行" in m for m in g["missing"])
-    # 带有序列表前缀的行也能正确计数
-    ordered = CHAPTERS_FULL.replace("## 卷级期待清单\n- 当众验卷反杀｜第 1 卷 第 9 章", "## 卷级期待清单\n1. 当众验卷反杀｜第 1 卷 第 9 章")
-    g = svc._check_gate("plan_chapters", ordered)
+    # 卷级期待清单：5 行刚好通过，6 行不通过；带有序列表前缀的行也能正确计数
+    g = svc._check_gate("plan_volumes", VOLUMES_FULL)
     assert g and g["ok"] is True, g
+    six = VOLUMES_FULL.replace("- 幕后黑手现身｜第 3 卷 第 90 章", "- 幕后黑手现身｜第 3 卷 第 90 章\n- 多出来的一条｜第 3 卷")
+    g = svc._check_gate("plan_volumes", six)
+    assert g and not g["ok"] and any("超过 5 行" in m for m in g["missing"])
+    ordered = VOLUMES_FULL.replace("## 卷级期待清单\n- 当众验卷反杀｜第 1 卷 第 9 章", "## 卷级期待清单\n1. 当众验卷反杀｜第 1 卷 第 9 章")
+    g = svc._check_gate("plan_volumes", ordered)
+    assert g and g["ok"] is True, g
+    # 旧版全书章目录门控仍可用（legacy 项目）
+    g = svc._check_gate("plan_chapters", LEGACY_CHAPTERS)
+    assert g and g["id"] == "G02" and g["ok"] is True, g
+    # 滚动分章批次门控：四个小节 + 连续 1–30 章 + 合法钩子
+    from app.services import chapter_plans
+
+    g = chapter_plans.check_gate(CHAPTERS_FULL, 1, 30)
+    assert g["ok"] is True, g
+    g = chapter_plans.check_gate(CHAPTERS_FULL.replace("第 17 章 灶房风波17｜沈昼在第 17 章化解一次小压迫并留一条新线索｜悬念", "第 17 章 灶房风波17｜沈昼在第 17 章化解一次小压迫并留一条新线索｜乱写"), 1, 30)
+    assert not g["ok"] and any("钩子类型不合法" in m for m in g["missing"]), g
 
     # 另一条线路：情感女频线按线路加载对应规则包
     project = _create_project(c, line="qing-gan")

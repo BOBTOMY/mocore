@@ -153,14 +153,23 @@ def _load_index_raw(project_id: str) -> list[dict[str, Any]]:
 def _save_index(project_id: str, items: list[dict[str, Any]]) -> None:
     path = _index_path(project_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"version": 1, "items": items}
+    payload = {"version": 2, "items": items}
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
 
 
 def sync_index(project_id: str) -> list[dict[str, Any]]:
-    """按最新的 05-plan-chapters.md 重建章节索引；保留已有条目的 dir 等运行态字段。"""
+    """重建章节索引。
+
+    - legacy（旧版全书目录 / TXT 导入）：按最新的 05-plan-chapters.md 全量重建，保留 dir 等运行态字段；
+    - rolling（滚动分章）：索引只含「已确认批次 + 手动新增章节」，不在生成时从待确认产物解析，
+      由 chapter_plans.confirm / replace_batch_items 维护。
+    """
+    from . import chapter_plans
+
+    if chapter_plans.detect_mode(project_id) == "rolling":
+        return _load_index_raw(project_id)
     raw = pipe._read_artifact_raw(project_id, "plan_chapters")
     parsed = parse_chapter_index(raw["content"] if raw else "")
     existing = {int(x["no"]): x for x in _load_index_raw(project_id) if isinstance(x, dict) and isinstance(x.get("no"), int)}
@@ -172,6 +181,53 @@ def sync_index(project_id: str) -> list[dict[str, Any]]:
         _save_index(project_id, merged)
         return merged
     return _load_index_raw(project_id)
+
+
+def merge_batch_items(project_id: str, items: list[dict[str, Any]], batch_no: int) -> list[dict[str, Any]]:
+    """把已确认批次解析出的章节追加进 chapters.json（调用方已做重叠校验）。"""
+    existing = sorted(_load_index_raw(project_id), key=lambda x: int(x["no"]))
+    by_no = {int(x["no"]): x for x in existing}
+    for it in items:
+        no = int(it["no"])
+        if no in by_no:
+            continue
+        by_no[no] = {
+            "no": no,
+            "title": it.get("title") or f"第{no}章",
+            "volume": int(it.get("volume") or 1),
+            "point": it.get("point") or "",
+            "hook": it.get("hook") or "",
+            "dir": None,
+            "batch_no": batch_no,
+            "source": "batch",
+        }
+    merged = sorted(by_no.values(), key=lambda x: int(x["no"]))
+    _save_index(project_id, merged)
+    return merged
+
+
+def replace_batch_items(project_id: str, batch_no: int, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """人工编辑已确认批次后，只替换该批次的条目；保留章节 dir 与运行态。"""
+    existing = {int(x["no"]): x for x in _load_index_raw(project_id)}
+    keep = [x for no, x in existing.items() if int(x.get("batch_no") or 0) != batch_no]
+    for it in items:
+        no = int(it["no"])
+        old = existing.get(no) or {}
+        keep.append(
+            {
+                "no": no,
+                "title": it.get("title") or f"第{no}章",
+                "volume": int(it.get("volume") or 1),
+                "point": it.get("point") or "",
+                "hook": it.get("hook") or "",
+                "dir": old.get("dir"),
+                "batch_no": batch_no,
+                "source": "batch",
+            }
+        )
+    merged = sorted(keep, key=lambda x: int(x["no"]))
+    _save_index(project_id, merged)
+    return merged
 
 
 def get_index(project_id: str) -> list[dict[str, Any]]:
@@ -843,7 +899,8 @@ def list_chapters(project_id: str) -> dict[str, Any]:
         raise _wrap(exc) from exc
     index = get_index(project_id)
     state = _load_state(project_id)
-    plan_ok = state["stages"].get("plan_chapters", {}).get("status") == "confirmed"
+    stage_ok = state["stages"].get("plan_chapters", {}).get("status") == "confirmed"
+    plan_ok = bool(index) or stage_ok
     items: list[dict[str, Any]] = []
     finalized = 0
     for it in index:
@@ -860,6 +917,8 @@ def list_chapters(project_id: str) -> dict[str, Any]:
                 "volume": it.get("volume") or 1,
                 "point": it.get("point") or "",
                 "hook": it.get("hook") or "",
+                "batch_no": int(it.get("batch_no") or 0),
+                "source": it.get("source") or "legacy",
                 "statuses": st,
                 "stage": _chapter_current(cs),
                 "done": st["finalize"] == "confirmed",
@@ -868,13 +927,21 @@ def list_chapters(project_id: str) -> dict[str, Any]:
                 "final_word_count": _word_count(final_raw["content"]) if final_raw else 0,
             }
         )
+    from . import chapter_plans
+
+    batches = chapter_plans.list_batches(project_id)
     return {
-        "ready": plan_ok and bool(index),
+        "ready": bool(index),
         "plan_confirmed": plan_ok,
         "total": len(items),
         "finalized": finalized,
         "current_stage": project.get("current_stage") or "idea",
         "items": items,
+        "mode": batches["mode"],
+        "batches": batches["batches"],
+        "active_batch": batches["active"],
+        "next_range": batches["next_range"],
+        "planned_total": len(items),
     }
 
 
@@ -954,8 +1021,11 @@ def prepare_generate(project_id: str, no: int, stage: str, action: str, message:
         gate_id = ((cur.get("gate") or {}).get("id")) or "门控"
         raise ChapterError(409, f"本章该环节连续 3 次未通过 {gate_id}，已熔断待人工处理；请手动编辑补齐，或等待回退 / 旁路功能开放")
 
-    # 前置校验：章目录已确认；前一个章节环节已确认
-    if state["stages"].get("plan_chapters", {}).get("status") != "confirmed":
+    # 前置校验：本章已在章节目录（legacy 需章目录已确认；rolling 以「已确认批次已入库」为准，
+    # 这样生成下一批待确认时不会卡住已规划章节的写作）
+    from . import chapter_plans
+
+    if chapter_plans.detect_mode(project_id) == "legacy" and state["stages"].get("plan_chapters", {}).get("status") != "confirmed":
         raise ChapterError(409, "请先确认「章目录」环节，再开始写章框架")
     idx = CHAPTER_STAGES.index(stage)
     for prev in reversed(CHAPTER_STAGES[:idx]):
@@ -1349,7 +1419,14 @@ def add_chapter(project_id: str, title: str, point: str = "", hook: str = "") ->
     except _ProjectError as exc:
         raise _wrap(exc) from exc
     state = _load_state(project_id)
-    if state["stages"].get("plan_chapters", {}).get("status") != "confirmed":
+    from . import chapter_plans
+
+    mode = chapter_plans.detect_mode(project_id)
+    index_now = get_index(project_id)
+    if mode == "legacy":
+        if state["stages"].get("plan_chapters", {}).get("status") != "confirmed":
+            raise ChapterError(409, "请先确认「章目录」环节，再新增章节")
+    elif not index_now and state["stages"].get("plan_chapters", {}).get("status") != "confirmed":
         raise ChapterError(409, "请先确认「章目录」环节，再新增章节")
 
     title = re.sub(r"[｜|\r\n\t]+", " ", (title or "")).strip()
@@ -1364,20 +1441,31 @@ def add_chapter(project_id: str, title: str, point: str = "", hook: str = "") ->
     items = sorted(get_index(project_id), key=lambda x: int(x["no"]))
     no = max((int(x["no"]) for x in items), default=0) + 1
     volume = int(items[-1].get("volume") or 1) if items else 1
-    item: dict[str, Any] = {"no": no, "title": title, "volume": volume, "point": point, "hook": hook, "dir": None}
+    item: dict[str, Any] = {
+        "no": no,
+        "title": title,
+        "volume": volume,
+        "point": point,
+        "hook": hook,
+        "dir": None,
+        "batch_no": 0,
+        "source": "legacy" if mode == "legacy" else "manual",
+    }
     items.append(item)
     _save_index(project_id, items)
 
-    # 同步追加到 05-plan-chapters.md，保持章目录产物与章节索引一致（不改动其状态 / 版本号）
-    raw = pipe._read_artifact_raw(project_id, "plan_chapters")
-    if raw is not None:
-        line = f"第 {no} 章 {title}"
-        if point:
-            line += f"｜{point}"
-        if hook:
-            line += f"｜{hook}"
-        body = raw["content"].rstrip() + "\n" + line
-        meta = {k: v for k, v in raw["meta"].items() if k not in ("stage", "title")}
-        pipe._write_artifact(project_id, "plan_chapters", body, meta)
+    # legacy（旧版全书目录 / TXT 导入）：手工章节同步追加到 05-plan-chapters.md，保持产物与索引一致；
+    # rolling（滚动分章）：手册章节只进 chapters.json，不改写当前批次产物（避免破坏批次范围校验）
+    if mode == "legacy":
+        raw = pipe._read_artifact_raw(project_id, "plan_chapters")
+        if raw is not None:
+            line = f"第 {no} 章 {title}"
+            if point:
+                line += f"｜{point}"
+            if hook:
+                line += f"｜{hook}"
+            body = raw["content"].rstrip() + "\n" + line
+            meta = {k: v for k, v in raw["meta"].items() if k not in ("stage", "title")}
+            pipe._write_artifact(project_id, "plan_chapters", body, meta)
 
     return {"item": item, "chapters": list_chapters(project_id)}

@@ -8,12 +8,14 @@
 
 > 当前状态：**v1.0 已齐（M0–M7）：M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节 + M4 四本账（记忆库）+ M5 门控收尾与导出 + M6 规则包可编辑 / 快照备份 / PWA + M7 一键推进 / TXT 旧稿导入 / 手动新增章节**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）、章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G11 全部落地（含 G07 结构废片、G10 人名一致软提示）、四类锚点锁定、四本账（人物 / 事实 / 伏笔 / 摘要）的定稿归纳 → 待确认 → 确认 / 驳回 → 注入后续章节上下文与记忆库页面，全书 / 单章 TXT、单章 Markdown 导出，内置规则包可在界面逐份改写（写入数据目录覆盖同名内置），作品级 zip 快照可随时创建 / 恢复 / 删除，以及可「添加到主屏幕」的 PWA（离线只缓存前端壳，接口与书稿永远直连你的 NAS）；一键推进（单步 / 自动确认连续写到指定章数，遇门控拦截 / 熔断 / 出错自动暂停）与 TXT 旧稿导入（按「第 N 章」自动切章作为新书续写，可手动新增章节接着写）——v1.0 的完整闭环已走通。
 >
+> **M9 已落地（滚动分章）**：章目录阶段改为「分章规划」——一次只排接下来 30 章一批（第 1–30 章 → 第 31–60 章 → …），确认后写入章节目录，本批全部定稿后再排下一批；「卷级期待清单」（≤ 5 行）挪到分卷架构阶段一并产出。第 2 批起自动带上上一批交接、上批末 5 章、最近定稿章结尾与四本账已确认条目。旧版全书章目录与 TXT 导入项目保持 legacy 模式，不迁移、行为不变（详见 `docs/06-滚动分章设计.md`）。
+>
 > **v1.1 起（M8 已落地）**：局部打磨（划词工具条 → 右侧停靠面板「💬 讨论 / ✏️ 改写 / 📋 修改清单」→ 改好的片段先攒进清单 → 「应用全部」一次写盘，版本号只 +1、门控只重跑一次；桌面停靠不遮正文、手机底部抽屉；讨论走「审查」路由、改写走「定稿」路由）+ 章节工作区「🔊 朗读」（浏览器内置 Web Speech API，不消耗模型额度）。模型网关修复：DeepSeek 思考模式 `max_tokens` 按官方默认给足（high 64K / max 128K），长环节（章目录等）不再因思维链耗尽 8K 额度而报「模型没有返回任何正文」；空输出报错按 `finish_reason` 区分原因并给出下一步建议。
 
 ## 能做什么
 
 - **三条长篇线路**：爽感线 / 质感线 / 情感女频线，各自独立的规则包与字数、节奏参数
-- **八环节流水线**：构思 → 深化 → 人物种子 → 分卷 → 章目录 → 章框架 → 初稿 → 审查 → 定稿，每步停在「待确认」
+- **八环节流水线**：构思 → 深化 → 人物种子 → 分卷 → 分章规划（章目录，每批 30 章）→ 章框架 → 初稿 → 审查 → 定稿，每步停在「待确认」
 - **四类锚点**：文风锚定卡 / 人物基准 / 主线方向 / 伏笔边界
 - **四本账**：人物 · 事实 · 伏笔 · 摘要，定稿回写、待确认才注入
 - **程序门控**：G01–G11（初稿前置硬门、错章、空壳框架、薄章、熔断、钩子重复……）
@@ -67,9 +69,9 @@
 | 模块 | 说明 |
 |---|---|
 | 人物种子（`03-seeds.md`） | 主角卡（不变特征 / 可变表现）、核心配角（1–3 位）、对手与压力、人物关系张力；确认后把「主角卡 + 核心配角」锁定为人物基准 `anchors/characters.md` |
-| 分卷架构（`04-plan-volumes.md`） | 分卷总览（表格：卷号 / 卷名 / 章节范围 / 预估字数 / 定位）、每卷目标、卷末高潮、主线方向（一句话主线 + 阶段目标）、伏笔边界（可埋伏笔 + 禁止提前泄露）；确认后锁定 `anchors/mainline.md` 与 `anchors/foreshadow.md` |
-| 章目录（`05-plan-chapters.md`） | 第一卷逐章列出、后续各卷关键节点章（章号 / 标题 / 一句话看点 / 章末钩子类型）、看点分布、卷级期待清单（≤ 5 行）；确认时另写出 `stages/06-plan-expectations.md` |
-| G02 规划缺项门控 | 分卷架构缺任一小节或正文不足 300 字、章目录缺任一小节或正文不足 400 字或卷级期待清单超过 5 行 → 停在「被拦截」，不能确认 |
+| 分卷架构（`04-plan-volumes.md`） | 分卷总览（表格：卷号 / 卷名 / 章节范围 / 预估字数 / 定位）、每卷目标、卷末高潮、主线方向（一句话主线 + 阶段目标）、伏笔边界（可埋伏笔 + 禁止提前泄露）、卷级期待清单（≤ 5 行）；确认后锁定 `anchors/mainline.md` 与 `anchors/foreshadow.md`，并写出 `stages/06-plan-expectations.md`（`source: plan_volumes`） |
+| 分章规划 / 章目录（`05-plan-chapters.md`，M9 滚动分章） | 一次只排 30 章一批：本批目标、分章规划（逐章 `第 N 章 标题｜一句话看点｜章末钩子类型`，必须恰好连续覆盖本批 `start–end`；可含 `### 第 X 卷 卷名`）、看点分布、批次交接；当前批镜像到 `stages/05-plan-chapters.md`，每批存档 `stages/chapter-plans/batch-NNN_SSSS-EEEE.md`，批次清单 `.mocore/chapter_batches.json`；确认后本批才写入章节目录，第 2 批起带上一批交接 / 上批末 5 章 / 最近定稿章结尾 / 四本账；旧版全书目录与 TXT 导入保持 legacy 原行为 |
+| G02 规划缺项门控 | 分卷架构：六个必填小节（含卷级期待清单）+ 正文 ≥ 300 字 + 期待清单非空且 ≤ 5 行；分章规划批次：四个必填小节 + 正文 ≥ 600 字 + 恰好连续覆盖本批 30 章、每章三段齐全、钩子 ∈ 悬念/悬置/反转/情绪/期待/危机；legacy 章目录仍按旧门控（≥ 400 字 + 期待清单 ≤ 5 行）→ 不通过停在「被拦截」，不能确认 |
 | 环节前置与两步确认 | 每个环节需先确认最近一个前序环节才能开始（分卷架构确认后才排章目录）；已确认环节只读，待确认 / 被拦截环节可继续修改 |
 | 手动编辑产物 | 待确认或被拦截时点「✎ 手动编辑」直接改 Markdown 正文，保存走 `rev` 乐观锁（冲突提示刷新），保存后自动重跑门控，版本号 +1 |
 | 规则包 | 新增 `character_seed_*`、`plan_volumes_*`、`plan_chapters_*` 各 1 份通用 + 3 条线路规则（共 12 份，累计 21 份）；生成时自动附上已确认的前置产物（深化 / 人物种子 / 分卷） |
@@ -80,7 +82,7 @@
 
 | 模块 | 说明 |
 |---|---|
-| 章节索引 | 确认「章目录」时解析 `05-plan-chapters.md`（章号 / 标题 / 看点 / 钩子类型 / 所在卷）写入 `.mocore/chapters.json`；每章一个目录 `chapters/0001-碎玉牌/`，内含 `frame.md`、`draft.md`、`review.md`、`final.md` 与 `meta.yaml` |
+| 章节索引 | `.mocore/chapters.json`（version 2）只收录「已确认批次」与手工新增章节（`batch_no` / `source`）：滚动模式在确认每批分章规划时 `merge_batch_items` 追加该批（第 1 批 1–30、第 2 批 31–60…），未确认批次不进目录也不阻塞已规划章节；legacy 仍在确认章目录时解析 `05-plan-chapters.md` 全量重建；每章一个目录 `chapters/0001-碎玉牌/`，内含 `frame.md`、`draft.md`、`review.md`、`final.md` 与 `meta.yaml` |
 | 章框架（`chapter_frame`） | 本章目标 / 承接上章 / 场景节拍 / 冲突与阻碍 / 转折与兑现 / 章末钩子 / 伏笔与回收 / 出场人物 + `本章对应规划：第 N 章《标题》`；**G04** 错章、**G05** 空壳框架（缺节或不足 300 字）拦截 |
 | 初稿（`draft`） | 按已确认的章框架 + 四个锚点 + 上一章结尾写正文；**G03** 初稿前置硬门（框架未确认或未过 G04/G05 直接 409 不调模型）、**G06** 薄章（爽感 1800 / 质感 2500 / 情感 2200 非空白字）、**G09** 软拦截（本章钩子与前两章都相同 → 黄牌提示但不拦确认） |
 | 审查（`review`） | 审稿人视角：钩子兑现、节奏、人物走形、锚点冲突，给出定稿修改建议（不拦门控，低温度 0.3） |
@@ -130,7 +132,7 @@
 
 | 模块 | 说明 |
 |---|---|
-| 一键推进（服务） | `app/services/auto.py`：`next_step` 按当前状态找出下一个可执行步骤——先开书五环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录），确认完再按章目录顺序逐章走四环节（章框架 → 初稿 → 审查 → 定稿）；返回 `{kind, stage, name, chapter, chapter_title, status, action}`，`action ∈ generate / await_confirm / blocked / needs_human / busy`。`prepare_auto` 校验：同一作品同时只允许一次推进（内存锁 `_running`，SSE 流 `finally` 释放），`max_chapters` 取 1–20，下一步已被拦截 / 熔断 / 正在生成 / 已全部定稿时直接 409。不引入 tasks 任务队列表与 token 预算；四本账不自动归纳（每章定稿后到章节页右栏手动「从本章定稿归纳账本」） |
+| 一键推进（服务） | `app/services/auto.py`：`next_step` 按当前状态找出下一个可执行步骤——先开书五环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录），确认完再按章目录顺序逐章走四环节（章框架 → 初稿 → 审查 → 定稿）；返回 `{kind, stage, name, chapter, chapter_title, status, action}`，`action ∈ generate / await_confirm / blocked / needs_human / busy`；滚动分章模式下全部已规划章节定稿后返回下一步 `{kind:"stage", stage:"plan_chapters", batch:{no,start,end,range_label}, status:"pending", action:"generate"}`（排下一批），`max_chapters` 在排下一批前同样生效，步骤事件带 `batch`。`prepare_auto` 校验：同一作品同时只允许一次推进（内存锁 `_running`，SSE 流 `finally` 释放），`max_chapters` 取 1–20，下一步已被拦截 / 熔断 / 正在生成 / 已全部定稿时直接 409。不引入 tasks 任务队列表与 token 预算；四本账不自动归纳（每章定稿后到章节页右栏手动「从本章定稿归纳账本」） |
 | 一键推进策略 | `auto_confirm=false`（默认）：只生成下一个待做步骤，产出后停在「待确认」等作者确认；门控拦截 / 熔断 / 模型错误同样停下；若下一步本就是「待确认」则 0 步直接停。`auto_confirm=true`：门控通过的环节 / 章节自动确认，连续推进直到本次定稿 `max_chapters` 章停（`chapters_done`）或 `completed / blocked / needs_human / busy / error / max_steps`（步数上限 `max(40, max_chapters*6+10)`）；已处于 awaiting_confirm 的步骤在自动模式下直接确认后继续；只按本次新定稿章数计上限（开书五环节不计入）。每章定稿发 `chapter_done`（`no / title / word_count / finalized_total / finalized_this_run`） |
 | 一键推进接口 | `GET /api/projects/{id}/auto/next` → `{next, all_done, project, running}`；`POST /api/projects/{id}/auto/advance` body `{auto_confirm?: bool=false, max_chapters?: int=1}` → SSE：`meta` → 每步 `step_start{index,kind,stage,name,chapter,chapter_title}` → `delta` / `thinking` / `gate` → `step_done{status: awaiting_confirm\|blocked\|needs_human\|error, word_count, gate, message?}` →（自动确认时）`confirmed` → `chapter_done` → 最后 `stop{reason: awaiting_confirm\|completed\|chapters_done\|blocked\|needs_human\|busy\|error\|max_steps, message, next, project, steps, finalized_this_run}`；`max_chapters` 越界 422，作品不存在 404，正在推进 / 已被拦截 / 熔断 / 已全部定稿 409。每一步照常写产物、过门控、锁锚点、记 `usage.jsonl` |
 | 一键推进界面 | 工作台顶栏「⚡ 一键推进」按钮（章节卡片里也有入口）→ `components/AutoAdvanceModal.vue`：打开先读 `/auto/next` 显示下一步与状态；两种模式单选（单步：生成下一处停下等你看 / 自动确认：一路往下写 + 本次最多定稿 1–20 章）；开始后实时列出每一步（①②… 开书·环节 / 第 N 章《标题》·环节 + 字数 + 状态）并显示当前输出的尾部；结束后展示结果条（本次推进完成 / 已生成等待确认 / 被门控拦截 / 触发熔断 / 全书已全部定稿 / 已手动停止 等）与「关闭 / 完成」，结束时静默刷新工作台并聚焦到该看的环节。已全部定稿、下一步被拦截 / 熔断 / 正在生成时禁用开始并说明原因 |
@@ -138,7 +140,7 @@
 | TXT 导入结果 | 导入时创建新作品（`as_new`：书名默认取文件名可改、选一条线路、一句话脑洞可留空），每章写 `chapters/NNNN-标题/final.md`（`status: confirmed`、`edited: manual`、`source: txt-import`，计入字数），开书五环节与每章四环节在 state 里全部标为 `confirmed`（`skipped: imported`），`plan_chapters` 合成「章目录（导入自旧稿）」产物，`project.yaml` 更新 `status: writing`、`current_stage: chapter_frame`、`chapter_count`、`word_count` 并记录 `imported_from{filename, encoding, chapters, word_count, imported_at}`；作品摘要接口带 `imported_from`。导入后即可导出全书 / 单章 TXT 与 MD，也可继续写（`/auto/next` 指向下一章的章框架） |
 | TXT 导入接口 | `POST /api/projects/import-txt/preview` body `{filename, content_b64}` → `{filename, suggest_name, encoding, size, chapter_count, word_count, chapters[前 12 章 {no,title,word_count}], more_chapters, preamble_chars, warnings}`；`POST /api/projects/import-txt` body `{filename, content_b64, name, genre_line, idea}` → `{project, imported{filename, encoding, chapters, word_count, warnings, chapter_titles[前 5]}}`；空内容 / 非法 base64 / 没有章节标题 / 线路非法 422 |
 | TXT 导入界面 | 书架顶栏「导入 TXT」与空书架「导入 TXT 旧稿」→ `components/ImportTxtModal.vue`：选择或拖入 TXT → 预览显示编码 / 大小 / 章数 / 字数、前 12 章列表与 warnings → 填书名（默认建议名）、一句话脑洞（可留空）、选线路 → 导入后回书架，卡片带「旧稿导入」标签；工作台左栏显示「来源：TXT 旧稿导入 · N 章」，并说明开书五环节已随旧稿跳过 |
-| 手动新增章节 | `POST /api/projects/{id}/chapters` body `{title, point?, hook?}` → 201 `{item, chapters}`：要求「章目录」已确认（否则 409）；标题去 `｜` 与换行后 1–60 字（否则 422），新章号 = 当前最大章号 + 1，卷号沿用最后一章；追加进章节索引并在 `05-plan-chapters.md` 末尾追加「第 N 章 标题｜看点｜钩子」一行（不改章目录状态与版本号）。章节页左栏「章节目录」右侧「＋ 新增章节」弹窗（标题 / 本章看点 / 章末钩子），新增后自动跳到新章的章框架页——导入旧稿后可「导入 → 新增一章 → 一键推进 / 逐环节续写」 |
+| 手动新增章节 | `POST /api/projects/{id}/chapters` body `{title, point?, hook?}` → 201 `{item, chapters}`：要求「章目录」已确认（否则 409）；标题去 `｜` 与换行后 1–60 字（否则 422），新章号 = 当前最大章号 + 1，卷号沿用最后一章；追加进章节索引（`batch_no: 0`，rolling 为 `source: manual`、legacy 为 `legacy`）；legacy 仍在 `05-plan-chapters.md` 末尾追加「第 N 章 标题｜看点｜钩子」一行（不改章目录状态与版本号），rolling 不改写当前批次产物，下一批自动跳过已占用章号。章节页左栏「章节目录」右侧「＋ 新增章节」弹窗（标题 / 本章看点 / 章末钩子），新增后自动跳到新章的章框架页——导入旧稿后可「导入 → 新增一章 → 一键推进 / 逐环节续写」 |
 | 导入 / 已完成态界面 | 导入作品或已确认但没有产物文件的环节（导入跳过的构思 ~ 分卷架构）：工作台与章节页显示「已随旧稿导入跳过」卡片并引导查看定稿 / 进入章节工作区，不再提供「重新生成」；已确认环节的「开始〈环节〉」按钮统一置灰；章节目录卡片在全部定稿时显示「全书 N 章已全部定稿 ✓」并提示可导出全书或新增章节继续写 |
 
 ### M8 局部打磨与语音朗读
@@ -160,7 +162,8 @@
 - 作品：`GET /api/projects` · `POST /api/projects` · `GET /api/projects/{id}` · `PATCH /api/projects/{id}` · `DELETE /api/projects/{id}?confirm=<书名>`
 - 设置：`GET /api/settings/storage` · `PUT /api/settings/storage`
 - 模型服务：`GET /api/models/templates` · `GET/POST /api/models/providers` · `PATCH/DELETE /api/models/providers/{id}` · `POST /api/models/providers/{id}/test` · `POST /api/models/providers/{id}/discover` · `GET/PUT /api/models/routes`
-- 流水线：`GET /api/projects/{id}/pipeline` · `GET/PUT /api/projects/{id}/stages/{stage}` · `POST /api/projects/{id}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/stages/{stage}/confirm`（`stage` 支持 `idea`、`concept`、`character_seed`、`plan_volumes`、`plan_chapters`）
+- 流水线：`GET /api/projects/{id}/pipeline` · `GET/PUT /api/projects/{id}/stages/{stage}` · `POST /api/projects/{id}/stages/{stage}/generate`（SSE 流式；`plan_chapters` 滚动模式的 `action` 支持 `next` / `next_batch` / `revise`）· `POST /api/projects/{id}/stages/{stage}/confirm`（`stage` 支持 `idea`、`concept`、`character_seed`、`plan_volumes`、`plan_chapters`）
+- 滚动分章：`GET /api/projects/{id}/chapter-plans`（`{mode, batch_size, batches, active, next_range, planned_total}`）· `GET /api/projects/{id}/chapter-plans/{batch_no}`（单批存档正文预览）
 - 章节：`GET /api/projects/{id}/chapters`（章目录 + 每章四环节状态 / 是否定稿）· `POST /api/projects/{id}/chapters`（手动新增一章：`{title, point?, hook?}`，201）· `GET /api/projects/{id}/chapters/{no}`（单章详情 + 邻章）· `GET/PUT /api/projects/{id}/chapters/{no}/stages/{stage}` · `POST /api/projects/{id}/chapters/{no}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/chapters/{no}/stages/{stage}/confirm`（`stage` 支持 `chapter_frame`、`draft`、`review`、`finalize`）
 - 四本账（记忆库）：`GET /api/projects/{id}/ledger`（四类计数与待确认总数）· `GET /api/projects/{id}/ledger/{kind}`（`kind` 支持 `characters`、`facts`、`foreshadows`、`summaries`；`?confirm=&q=&chapter=` 过滤，返回条目与计数）· `POST /api/projects/{id}/ledger/{kind}`（手动新增）· `PATCH/DELETE /api/projects/{id}/ledger/{kind}/{item_id}` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/confirm` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/reject` · `GET /api/projects/{id}/chapters/{no}/ledger`（本章条目与计数）· `POST /api/projects/{id}/chapters/{no}/ledger/extract`（从本章定稿归纳账本）
 - 导出：`GET /api/projects/{id}/export/txt`（全书 TXT 下载）· `GET /api/projects/{id}/export/chapters/{no}?format=txt|md`（单章 TXT / Markdown 下载）
@@ -230,7 +233,7 @@ npm run dev          # http://localhost:5173
 └── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
 ```
 
-M0–M8 已交付，**v1.0 完整闭环 + 局部打磨（修改清单）/ 语音朗读**：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出 + 规则包可编辑 + 快照备份 + PWA + 一键推进 + TXT 旧稿导入与续写 + 手动新增章节 + 划词讨论 / 局部改写 / 修改清单批量应用 + 章节朗读；后端 28 个测试通过（`pytest`），前端 `vue-tsc` + `vite build` 通过。下一步 v1.1：暗色、用量统计、路由回退、Git 快照。
+M0–M9 已交付，**v1.0 完整闭环 + 局部打磨（修改清单）/ 语音朗读 + 滚动分章**：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出 + 规则包可编辑 + 快照备份 + PWA + 一键推进 + TXT 旧稿导入与续写 + 手动新增章节 + 划词讨论 / 局部改写 / 修改清单批量应用 + 章节朗读 + 分章规划（每批 30 章滚动）；后端 33 个测试通过（`pytest`），前端 `vue-tsc` + `vite build` 通过。下一步 v1.1：暗色、用量统计、路由回退、Git 快照。
 
 ## 路线图
 
@@ -245,6 +248,7 @@ M0–M8 已交付，**v1.0 完整闭环 + 局部打磨（修改清单）/ 语音
 | M6 规则包 / 快照 / PWA ✅ | v1.0（一） | 规则包自定义覆盖（`/settings/rules`，36 份逐份可改、恢复内置）、作品快照 zip（创建 / 列表 / 恢复 / 删除，保留 30 份，`/projects/:id/snapshots`）、PWA（manifest / 图标 / Service Worker / 离线降级） | 已完成 |
 | M7 一键推进 / TXT 导入 ✅ | v1.0（二） | 一键推进（SSE，单步 / 自动确认连续推进到指定章数，门控拦截 / 熔断 / 出错自动暂停）、TXT 旧稿导入（自动切章作为新书续写）、手动新增章节、导入 / 已完成态界面 | 已完成 |
 | M8 局部打磨 / 朗读 ✅ | 长文精修 | 选中正文任意一段：局部讨论（SSE 多轮）→ 局部改写（流式 + 原文对照）→ 进修改清单 → 「应用全部」一次写盘（rev 只 +1、门控只重跑一次；任一条失败整批不落盘）；桌面停靠面板 / 手机底部抽屉；章节工作区浏览器内置 TTS 朗读（语速 / 音色 / 分块进度） | 已完成 |
+| M9 滚动分章 ✅ | 对齐糖糖写作的逐批分章 | 章目录改为「分章规划」每批 30 章：批次清单与存档、G02 批次门控（连续覆盖 / 三段齐全 / 合法钩子）、确认入库、待确认不阻塞已有章节、批次历史只读预览与「排下一批」、章节页批次分隔与批末引导、一键推进批末接续、卷级期待清单移到分卷架构、legacy 全书目录与 TXT 导入兼容 | 已完成 |
 | v1.1 | 打磨 | 暗色、用量统计、路由回退、Git 快照 | +2 周 |
 | v2.0 | 进阶 | 多用户 / 权限、多库、关系图谱、向量检索、拆书对标 | 后续 |
 

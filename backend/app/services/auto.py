@@ -57,6 +57,9 @@ def _action(status: str) -> str:
 
 def _step_label(step: dict[str, Any]) -> str:
     if step["kind"] == "stage":
+        batch = step.get("batch") or {}
+        if batch.get("range_label"):
+            return f"「{step['name']} · {batch['range_label']}」"
         return f"「{step['name']}」"
     return f"第 {step['chapter']} 章《{step.get('chapter_title') or ''}》· {step['name']}"
 
@@ -66,12 +69,28 @@ def next_step(project_id: str) -> dict[str, Any] | None:
     返回 {kind, stage, name, chapter, chapter_title, status, action}，action ∈ generate / await_confirm / blocked / needs_human / busy。"""
     projects_svc.load_project(project_id)
     state = ch_svc._load_state(project_id)
+    from . import chapter_plans
+
+    rolling = chapter_plans.detect_mode(project_id) == "rolling"
     for sid in OPENING_STAGES:
         st = state["stages"].get(sid) or {}
         status = st.get("status") or "pending"
         if status == "confirmed":
             continue
-        return {"kind": "stage", "stage": sid, "name": STAGE_NAMES.get(sid, sid), "chapter": None, "chapter_title": None, "status": status, "action": _action(status)}
+        step: dict[str, Any] = {
+            "kind": "stage",
+            "stage": sid,
+            "name": STAGE_NAMES.get(sid, sid),
+            "chapter": None,
+            "chapter_title": None,
+            "status": status,
+            "action": _action(status),
+        }
+        if sid == "plan_chapters" and rolling:
+            brief = chapter_plans.current_brief(project_id)
+            if brief:
+                step["batch"] = {"no": brief["no"], "start": brief["start"], "end": brief["end"], "range_label": brief["range_label"]}
+        return step
     items = sorted(ch_svc.get_index(project_id), key=lambda x: int(x["no"]))
     for item in items:
         no = int(item["no"])
@@ -89,6 +108,22 @@ def next_step(project_id: str) -> dict[str, Any] | None:
                 "chapter_title": item.get("title") or "",
                 "status": status,
                 "action": _action(status),
+            }
+    # 滚动分章：本批全部定稿后，下一步是排下一批 30 章
+    if rolling:
+        nb = chapter_plans.next_range_info(project_id)
+        if nb is not None:
+            st = state["stages"].get("plan_chapters") or {}
+            status = "pending" if not nb.get("pending") else (st.get("status") or "awaiting_confirm")
+            return {
+                "kind": "stage",
+                "stage": "plan_chapters",
+                "name": STAGE_NAMES.get("plan_chapters", "章目录"),
+                "chapter": None,
+                "chapter_title": None,
+                "status": status,
+                "action": _action(status) if nb.get("pending") else "generate",
+                "batch": {"no": nb["batch_no"], "start": nb["start"], "end": nb["end"], "range_label": nb["range_label"]},
             }
     return None
 
@@ -158,6 +193,7 @@ async def run_auto(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
             kind = step["kind"]
             stage = step["stage"]
             chapter = step.get("chapter")
+            batch = step.get("batch")
             action = step["action"]
             label = _step_label(step)
 
@@ -182,20 +218,20 @@ async def run_auto(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
                     stop_reason, stop_message = "error", f"确认{label}失败：{_exc_msg(exc)}"
                     break
                 steps_done += 1
-                yield {"event": "confirmed", "data": {"index": steps_done, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title")}}
+                yield {"event": "confirmed", "data": {"index": steps_done, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), **({"batch": batch} if batch else {})}}
                 if kind == "chapter" and stage == "finalize":
                     finalized_this_run += 1
                     proj = projects_svc.get_project(project_id)
                     yield {"event": "chapter_done", "data": {"no": chapter, "title": step.get("chapter_title") or "", "finalized_total": proj.get("chapter_count", 0), "finalized_this_run": finalized_this_run}}
                 continue
 
-            # 章节数上限：只在准备开新的一章步骤前检查
-            if kind == "chapter" and finalized_this_run >= max_chapters:
+            # 章节数上限：在准备开新一章 / 排下一批分章规划前检查（避免写完最后一批最后一章还白排下一批）
+            if finalized_this_run >= max_chapters and (kind == "chapter" or (kind == "stage" and stage == "plan_chapters")):
                 stop_reason, stop_message = "chapters_done", f"本次已完成 {finalized_this_run} 章（上限 {max_chapters} 章），下一处：{label}"
                 break
 
             index = steps_done + 1
-            yield {"event": "step_start", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title")}}
+            yield {"event": "step_start", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), **({"batch": batch} if batch else {})}}
 
             try:
                 if kind == "stage":
@@ -204,7 +240,7 @@ async def run_auto(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
                     gen_prep = ch_svc.prepare_generate(project_id, chapter, stage, "next", "")
             except Exception as exc:  # noqa: BLE001
                 msg = _exc_msg(exc)
-                yield {"event": "step_done", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), "status": "error", "word_count": 0, "gate": None, "message": msg}}
+                yield {"event": "step_done", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), **({"batch": batch} if batch else {}), "status": "error", "word_count": 0, "gate": None, "message": msg}}
                 stop_reason, stop_message = "error", f"{label}无法开始生成：{msg}"
                 break
 
@@ -233,14 +269,14 @@ async def run_auto(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
 
             if gen_error is not None:
                 msg = str(gen_error.get("message") or "生成失败")
-                yield {"event": "step_done", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), "status": "error", "word_count": 0, "gate": gate, "message": msg}}
+                yield {"event": "step_done", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), **({"batch": batch} if batch else {}), "status": "error", "word_count": 0, "gate": gate, "message": msg}}
                 stop_reason, stop_message = "error", f"{label}生成失败：{msg}"
                 break
 
             artifact = (outcome or {}).get("artifact") or {}
             status = str(artifact.get("status") or "awaiting_confirm")
             word_count = int(artifact.get("word_count") or 0)
-            yield {"event": "step_done", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), "status": status, "word_count": word_count, "gate": gate}}
+            yield {"event": "step_done", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), **({"batch": batch} if batch else {}), "status": status, "word_count": word_count, "gate": gate}}
             steps_done += 1
 
             if status == "blocked":
@@ -257,7 +293,7 @@ async def run_auto(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
             except Exception as exc:  # noqa: BLE001
                 stop_reason, stop_message = "error", f"确认{label}失败：{_exc_msg(exc)}"
                 break
-            yield {"event": "confirmed", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title")}}
+            yield {"event": "confirmed", "data": {"index": index, "kind": kind, "stage": stage, "name": step["name"], "chapter": chapter, "chapter_title": step.get("chapter_title"), **({"batch": batch} if batch else {})}}
             if kind == "chapter" and stage == "finalize":
                 finalized_this_run += 1
                 proj = projects_svc.get_project(project_id)

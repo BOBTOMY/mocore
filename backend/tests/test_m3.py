@@ -189,19 +189,23 @@ def test_m3_chapter_pipeline(client, monkeypatch):
 
     _prepare_book_to_chapters(c, pid, script)
 
-    # 确认章目录时解析出章节索引（第一卷 10 章 + 第二、三卷关键章 9 个 = 19）
+    # 确认第 1 批分章规划时解析出章节索引（滚动分章：第 1 批 = 第 1–30 章）
     index_file = book_dir / ".mocore" / "chapters.json"
     assert index_file.is_file()
-    index = json.loads(index_file.read_text("utf-8"))["items"]
-    assert len(index) == 19
+    saved = json.loads(index_file.read_text("utf-8"))
+    assert saved["version"] == 2
+    index = saved["items"]
+    assert len(index) == 30
     first = index[0]
     assert first["no"] == 1 and first["title"] == "碎玉牌" and first["volume"] == 1
     assert first["point"] == "管事摔碎考核玉牌却栽赃沈昼" and first["hook"] == "反转"
-    assert index[10]["no"] == 31 and index[10]["volume"] == 2 and index[10]["title"] == "执法堂当差"
-    assert index[-1]["no"] == 90 and index[-1]["volume"] == 3
+    assert first["batch_no"] == 1 and first["source"] == "batch"
+    assert index[10]["no"] == 11 and index[10]["volume"] == 1
+    assert index[-1]["no"] == 30
 
     lst = c.get(f"/api/projects/{pid}/chapters").json()
-    assert lst["ready"] is True and lst["total"] == 19 and lst["finalized"] == 0
+    assert lst["ready"] is True and lst["total"] == 30 and lst["finalized"] == 0
+    assert lst["mode"] == "rolling" and lst["active_batch"] is None and lst["next_range"]["start"] == 31 and lst["next_range"]["end"] == 60
     assert lst["items"][0]["stage"] == "chapter_frame" and lst["items"][0]["done"] is False
 
     detail = c.get(f"/api/projects/{pid}/chapters/1").json()
