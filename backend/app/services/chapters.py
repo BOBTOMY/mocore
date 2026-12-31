@@ -19,6 +19,7 @@ from typing import Any
 
 import yaml
 
+from . import ledger as ledger_svc
 from . import llm, model_store
 from . import pipeline as pipe
 from . import projects as projects_svc
@@ -712,6 +713,11 @@ def prepare_generate(project_id: str, no: int, stage: str, action: str, message:
         if body:
             user_parts += ["", f"## {label}", body]
 
+    # 记忆库（四本账）：只注入已确认、且来自本章之前的条目；待确认 / 驳回的不进上下文
+    ledger_text, ledger_counts = ledger_svc.context_block(project_id, no)
+    if ledger_text:
+        user_parts += ["", ledger_text]
+
     if stage == "chapter_frame":
         tail = _prev_chapter_tail(project_id, items, no, 600)
         if tail:
@@ -780,6 +786,7 @@ def prepare_generate(project_id: str, no: int, stage: str, action: str, message:
         "temperature": TEMPERATURES.get(stage, 0.7),
         "max_tokens": max_tokens,
         "rule_names": rule_names,
+        "ledger_counts": ledger_counts,
     }
 
 
@@ -827,6 +834,7 @@ async def run_generation(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
             "provider_name": prep["provider"].get("name"),
             "model": prep["model_id"],
             "rules": prep["rule_names"],
+            "ledger": prep.get("ledger_counts") or {},
         },
     }
 

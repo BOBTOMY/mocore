@@ -5,6 +5,7 @@ import LoginView from './views/LoginView.vue'
 import ShelfView from './views/ShelfView.vue'
 import WorkspaceView from './views/WorkspaceView.vue'
 import ChapterView from './views/ChapterView.vue'
+import LedgerView from './views/LedgerView.vue'
 import ModelsView from './views/ModelsView.vue'
 
 const router = createRouter({
@@ -15,6 +16,7 @@ const router = createRouter({
     { path: '/', name: 'shelf', component: ShelfView },
     { path: '/projects/:id/workspace', name: 'workspace', component: WorkspaceView },
     { path: '/projects/:id/chapters/:no', name: 'chapter', component: ChapterView },
+    { path: '/projects/:id/ledger', name: 'ledger', component: LedgerView },
     { path: '/settings/models', name: 'models', component: ModelsView },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

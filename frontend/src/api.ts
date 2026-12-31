@@ -304,3 +304,105 @@ export interface ConfirmChapterResult {
   chapter: ChapterDetail
   artifact: Artifact
 }
+
+/* ---------------------------------------------------------------- M4 四本账 */
+
+export type LedgerKind = 'characters' | 'facts' | 'foreshadows' | 'summaries'
+export type LedgerConfirm = 'pending' | 'confirmed' | 'rejected'
+
+export interface LedgerRelation {
+  target: string
+  relation: string
+  note?: string
+}
+
+export interface LedgerEntry {
+  id: string
+  confirm: LedgerConfirm
+  origin?: 'extract' | 'manual' | string
+  source_chapter?: number | null
+  created_at?: string
+  updated_at?: string
+  confirmed_at?: string | null
+  supersedes?: string | null
+  superseded_by?: string | null
+  effective?: boolean
+  // 人物
+  name?: string
+  aliases?: string[]
+  role?: string
+  faction?: string
+  immutable_traits?: string[]
+  mutable_traits?: string[]
+  current_state?: string
+  relations?: LedgerRelation[]
+  first_chapter?: number | null
+  last_seen_chapter?: number | null
+  status?: string
+  // 事实
+  subject?: string
+  predicate?: string
+  object?: string
+  chapter?: number | null
+  tags?: string[]
+  note?: string
+  // 伏笔
+  planted_chapter?: number | null
+  due_chapter?: number | null
+  payoff_direction?: string
+  forbidden_reveal?: string
+  payoff_chapter?: number | null
+  // 摘要
+  title?: string
+  events?: string[]
+  character_changes?: string[]
+  mainline_progress?: string
+  foreshadow_handled?: string[]
+  hook?: string
+  word_count?: number
+}
+
+export interface LedgerKindCount {
+  total: number
+  pending: number
+  confirmed: number
+  rejected: number
+}
+
+export type LedgerCounts = Record<LedgerKind, LedgerKindCount>
+
+export interface LedgerSummary {
+  counts: LedgerCounts
+  pending_total: number
+}
+
+export interface LedgerListResult {
+  kind: LedgerKind
+  label: string
+  items: LedgerEntry[]
+  counts: LedgerKindCount
+  pending_total: number
+}
+
+export interface LedgerMutationResult {
+  item: LedgerEntry
+  summary: LedgerSummary
+}
+
+export interface LedgerDeleteResult {
+  deleted: string
+  summary: LedgerSummary
+}
+
+export interface ChapterLedger {
+  counts: LedgerCounts
+  pending_total: number
+  extracted: boolean
+  entries: Record<LedgerKind, LedgerEntry[]>
+}
+
+export interface LedgerExtractResult {
+  created: Record<LedgerKind, number>
+  ledger: ChapterLedger
+  summary: LedgerSummary
+}

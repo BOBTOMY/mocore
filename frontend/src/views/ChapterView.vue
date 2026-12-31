@@ -6,14 +6,21 @@ import {
   streamSSE,
   type Artifact,
   type ChapterDetail,
+  type ChapterLedger,
   type ChapterStageInfo,
   type ChaptersList,
   type ConfirmChapterResult,
+  type LedgerEntry,
+  type LedgerExtractResult,
+  type LedgerKind,
+  type LedgerMutationResult,
+  type LedgerSummary,
   type Project,
   type Provider,
   type RouteRef,
   type RoutesConfig,
 } from '../api'
+import { CONFIRM_LABEL, LEDGER_KINDS, LEDGER_LABEL, ledgerSummaryLine, ledgerTitle } from '../ledger'
 import { countChars, fmtDateTime, lineMetaOf } from '../meta'
 import MdView from '../components/MdView.vue'
 
@@ -27,6 +34,11 @@ const loadError = ref('')
 const project = ref<Project | null>(null)
 const detail = ref<ChapterDetail | null>(null)
 const chapters = ref<ChaptersList | null>(null)
+const chapterLedger = ref<ChapterLedger | null>(null)
+const ledgerSummary = ref<LedgerSummary | null>(null)
+const extracting = ref(false)
+const extractError = ref('')
+const ledgerBusy = ref<string | null>(null)
 const routesCfg = ref<RoutesConfig | null>(null)
 const providers = ref<Provider[]>([])
 
@@ -56,6 +68,19 @@ const selectedArtifact = computed<ChapterStageInfo | null>(() => (selectedInfo.v
 const isStreaming = computed(() => generatingStage.value === selected.value)
 const lineMeta = computed(() => lineMetaOf(project.value?.genre_line))
 const workspaceLink = computed(() => ({ name: 'workspace', params: { id: projectId.value } }))
+const ledgerLink = computed(() => ({ name: 'ledger', params: { id: projectId.value } }))
+const finalizeConfirmed = computed(() => stages.value.find((s) => s.stage === 'finalize')?.status === 'confirmed')
+
+/** 本章归纳出的条目（四类混排：待确认在前） */
+const ledgerEntries = computed<{ kind: LedgerKind; item: LedgerEntry }[]>(() => {
+  const e = chapterLedger.value?.entries
+  if (!e) return []
+  const prio: Record<string, number> = { pending: 0, confirmed: 1, rejected: 2 }
+  const rows: { kind: LedgerKind; item: LedgerEntry }[] = []
+  for (const k of LEDGER_KINDS) for (const item of e[k] ?? []) rows.push({ kind: k, item })
+  return rows.sort((a, b) => (prio[a.item.confirm] ?? 3) - (prio[b.item.confirm] ?? 3))
+})
+const chapterPending = computed(() => ledgerEntries.value.filter((r) => r.item.confirm === 'pending').length)
 
 const selectedIndex = computed(() => stages.value.findIndex((s) => s.stage === selected.value))
 const prevStage = computed<ChapterStageInfo | null>(() => (selectedIndex.value > 0 ? stages.value[selectedIndex.value - 1] : null))
@@ -201,18 +226,22 @@ async function load() {
   loadError.value = ''
   resetTransient()
   try {
-    const [p, d, chs, cfg, provs] = await Promise.all([
+    const [p, d, chs, cfg, provs, cl, ls] = await Promise.all([
       api<Project>(`/projects/${projectId.value}`),
       api<ChapterDetail>(`/projects/${projectId.value}/chapters/${chapterNo.value}`),
       api<ChaptersList>(`/projects/${projectId.value}/chapters`),
       api<RoutesConfig>('/models/routes'),
       api<{ items: Provider[] }>('/models/providers'),
+      api<ChapterLedger>(`/projects/${projectId.value}/chapters/${chapterNo.value}/ledger`),
+      api<LedgerSummary>(`/projects/${projectId.value}/ledger`),
     ])
     project.value = p
     detail.value = d
     chapters.value = chs
     routesCfg.value = cfg
     providers.value = provs.items
+    chapterLedger.value = cl
+    ledgerSummary.value = ls
     selected.value = pickFocus(d)
   } catch (e) {
     loadError.value = (e as Error).message
@@ -255,12 +284,16 @@ function selectChapter(no: number) {
 
 async function refreshAll() {
   try {
-    const [d, p] = await Promise.all([
+    const [d, p, cl, ls] = await Promise.all([
       api<ChapterDetail>(`/projects/${projectId.value}/chapters/${chapterNo.value}`),
       api<Project>(`/projects/${projectId.value}`),
+      api<ChapterLedger>(`/projects/${projectId.value}/chapters/${chapterNo.value}/ledger`),
+      api<LedgerSummary>(`/projects/${projectId.value}/ledger`),
     ])
     detail.value = d
     project.value = p
+    chapterLedger.value = cl
+    ledgerSummary.value = ls
     await loadChapters()
   } catch {
     /* 刷新失败时保留当前界面状态 */
@@ -386,6 +419,63 @@ async function saveEdit(stage: string) {
     await refreshAll()
   } finally {
     savingEdit.value = false
+  }
+}
+
+/* ------------------------------------------------------------ 四本账（记忆库） */
+
+async function refreshChapterLedger() {
+  try {
+    chapterLedger.value = await api<ChapterLedger>(`/projects/${projectId.value}/chapters/${chapterNo.value}/ledger`)
+  } catch {
+    /* ignore */
+  }
+}
+
+async function extractLedger() {
+  if (extracting.value) return
+  extracting.value = true
+  extractError.value = ''
+  try {
+    const res = await api<LedgerExtractResult>(`/projects/${projectId.value}/chapters/${chapterNo.value}/ledger/extract`, { method: 'POST' })
+    chapterLedger.value = res.ledger
+    ledgerSummary.value = res.summary
+    const total = LEDGER_KINDS.reduce((n, k) => n + (res.created[k] ?? 0), 0)
+    flash(total ? `已归纳 ${total} 条待确认条目，确认后才会注入后续章节` : '没有新的待确认条目（已确认或已驳回的不会重复建议）')
+  } catch (e) {
+    extractError.value = (e as Error).message
+  } finally {
+    extracting.value = false
+  }
+}
+
+async function confirmLedger(kind: LedgerKind, item: LedgerEntry) {
+  if (ledgerBusy.value) return
+  ledgerBusy.value = item.id
+  try {
+    const res = await api<LedgerMutationResult>(`/projects/${projectId.value}/ledger/${kind}/${item.id}/confirm`, { method: 'POST' })
+    ledgerSummary.value = res.summary
+    await refreshChapterLedger()
+    flash(`已确认「${ledgerTitle(kind, item)}」，会注入后续章节`)
+  } catch (e) {
+    flash((e as Error).message, true)
+  } finally {
+    ledgerBusy.value = null
+  }
+}
+
+async function rejectLedger(kind: LedgerKind, item: LedgerEntry) {
+  if (ledgerBusy.value) return
+  ledgerBusy.value = item.id
+  try {
+    const res = await api<LedgerMutationResult>(`/projects/${projectId.value}/ledger/${kind}/${item.id}/reject`, { method: 'POST' })
+    ledgerSummary.value = res.summary
+    await refreshChapterLedger()
+    flash('已驳回，不会注入后续章节')
+  } catch (e) {
+    flash((e as Error).message, true)
+  } finally {
+    ledgerBusy.value = null
   }
 }
 
@@ -702,6 +792,9 @@ watch(
               </div>
             </template>
           </template>
+          <router-link :to="ledgerLink" class="mem-mobile-link">
+            记忆库<template v-if="(ledgerSummary?.pending_total ?? 0) > 0">（待确认 {{ ledgerSummary?.pending_total }}）</template> →
+          </router-link>
         </main>
 
         <!-- 右栏 -->
@@ -730,15 +823,52 @@ watch(
 
           <div class="mem-head">
             <h3 class="side-title">记忆库</h3>
-            <span class="tag tag-gray">后续开放</span>
+            <span class="tag" :class="(ledgerSummary?.pending_total ?? 0) > 0 ? 'tag-gold' : 'tag-gray'">待确认 {{ ledgerSummary?.pending_total ?? 0 }}</span>
           </div>
           <div class="mem-tabs">
-            <span>人物 0</span><span>事实 0</span><span>伏笔 0</span><span>摘要 0</span>
+            <span v-for="k in LEDGER_KINDS" :key="k">{{ LEDGER_LABEL[k] }} {{ chapterLedger?.counts[k]?.total ?? 0 }}</span>
           </div>
-          <div class="mem-empty">
-            <p>四本账（人物 / 事实 / 伏笔 / 摘要）会从已定稿章节里归纳，经你确认后注入后续章节的章框架与初稿。</p>
-            <p class="mem-tip">当前版本章节生成先注入四个书级锚点 + 上一章结尾；四本账将在后续版本接入。</p>
+
+          <div class="mem-action">
+            <template v-if="!finalizeConfirmed">
+              <p class="mem-tip">本章定稿确认后，可以从定稿正文归纳人物、事实、伏笔与章节摘要，列为待确认；确认后才会注入后续章节。</p>
+            </template>
+            <template v-else-if="!chapterLedger?.extracted">
+              <button class="btn btn-primary btn-sm mem-extract" :disabled="extracting" @click="extractLedger">
+                {{ extracting ? '正在归纳账本…' : '从本章定稿归纳账本 →' }}
+              </button>
+              <p class="mem-tip">用「章节摘要」模型读一遍定稿，列出待确认的人物 / 事实 / 伏笔 / 本章摘要。</p>
+            </template>
+            <template v-else>
+              <div class="mem-done">
+                <span class="mem-done-dot"></span>本章已归纳 <span v-if="chapterPending" class="mem-pend-count">· {{ chapterPending }} 条待确认</span>
+              </div>
+              <button class="link-btn small" :disabled="extracting" @click="extractLedger">{{ extracting ? '正在归纳…' : '重新归纳' }}</button>
+            </template>
+            <p v-if="extractError" class="mem-error">{{ extractError }}</p>
           </div>
+
+          <div class="mem-list">
+            <div v-for="row in ledgerEntries" :key="row.kind + row.item.id" class="mem-item" :class="row.item.confirm">
+              <div class="mi-head">
+                <span class="mi-kind">{{ LEDGER_LABEL[row.kind] }}</span>
+                <span class="mi-title">{{ ledgerTitle(row.kind, row.item) }}</span>
+              </div>
+              <p v-if="ledgerSummaryLine(row.kind, row.item)" class="mi-line">{{ ledgerSummaryLine(row.kind, row.item) }}</p>
+              <div class="mi-foot">
+                <span class="mi-state" :class="row.item.confirm">
+                  {{ CONFIRM_LABEL[row.item.confirm] }}<template v-if="row.item.superseded_by"> · 已被取代</template>
+                </span>
+                <template v-if="row.item.confirm === 'pending'">
+                  <button class="link-btn small" :disabled="!!ledgerBusy" @click="confirmLedger(row.kind, row.item)">确认</button>
+                  <button class="link-btn small muted" :disabled="!!ledgerBusy" @click="rejectLedger(row.kind, row.item)">驳回</button>
+                </template>
+                <button v-if="row.item.confirm === 'rejected'" class="link-btn small" :disabled="!!ledgerBusy" @click="confirmLedger(row.kind, row.item)">重新确认</button>
+              </div>
+            </div>
+            <p v-if="!ledgerEntries.length && !extracting" class="mem-tip">本章还没有归纳出的条目。</p>
+          </div>
+          <router-link :to="ledgerLink" class="btn btn-ghost btn-sm mem-open">打开记忆库 →</router-link>
         </aside>
       </div>
     </template>
@@ -1377,6 +1507,127 @@ watch(
   text-decoration: underline;
 }
 
+/* 记忆库（四本账） */
+.mem-action {
+  margin-bottom: 12px;
+}
+.mem-extract {
+  width: 100%;
+  justify-content: center;
+}
+.mem-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--jade);
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.mem-done-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--jade);
+}
+.mem-pend-count {
+  color: var(--gold);
+  font-weight: 500;
+}
+.mem-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.mem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.mem-item {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+.mem-item.pending {
+  border-left-color: var(--gold);
+}
+.mem-item.confirmed {
+  border-left-color: var(--jade);
+}
+.mem-item.rejected {
+  opacity: 0.6;
+}
+.mi-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.mi-kind {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.mi-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+.mi-line {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink-2);
+  word-break: break-word;
+}
+.mi-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.mi-state {
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-right: auto;
+}
+.mi-state.pending {
+  color: var(--gold);
+  font-weight: 600;
+}
+.mi-state.confirmed {
+  color: var(--jade);
+  font-weight: 600;
+}
+.link-btn.small.muted {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+.link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.mem-open {
+  display: block;
+  text-align: center;
+  width: 100%;
+}
+.mem-mobile-link {
+  display: none;
+}
+
 /* 右栏：记忆库占位 */
 .mem-head {
   display: flex;
@@ -1450,6 +1701,17 @@ watch(
   }
   .ws-right {
     display: none;
+  }
+  .mem-mobile-link {
+    display: block;
+    text-align: center;
+    padding: 11px 14px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
   }
 }
 @media (max-width: 900px) {

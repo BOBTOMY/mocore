@@ -6,7 +6,7 @@
 书稿以纯文本（Markdown + YAML + JSONL）存在你自己的目录里，手机、平板、电脑浏览器打开的都是同一份；
 模型 API 完全自选（OpenAI 兼容 / Anthropic / Ollama 本地），不绑定任何云服务。
 
-> 当前状态：**M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节已完成**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）与章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G06 / G08 / G09 / G11、四类锚点锁定。四本账（记忆库）与 TXT 导出按路线图推进。
+> 当前状态：**M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节 + M4 四本账（记忆库）已完成**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）、章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G06 / G08 / G09 / G11、四类锚点锁定，以及四本账（人物 / 事实 / 伏笔 / 摘要）的定稿归纳、待确认 / 确认 / 驳回、注入后续章节上下文与记忆库页面。G07 / G10、TXT 导出、快照与一键推进按路线图推进。
 
 ## 能做什么
 
@@ -52,7 +52,7 @@
 | 任务路由 | `[统一模型]` / `[按任务精细分配]` 一键切换；10 个任务（构思、深化、人物种子、分卷架构、章目录、章框架、初稿、审查、定稿、摘要）各自可选服务商 + 模型，推理型模型可设思考强度（低 / 中 / 高）；改完即保存，校验服务商/模型存在 |
 | 模型网关 | 统一异步流式接口：OpenAI 兼容（`/chat/completions`，解析 `delta.content` 与 `reasoning_content` 思考流）、Anthropic（`/v1/messages`）、Ollama（`/api/chat` NDJSON）；首 token 前对 429 / 5xx / 网络错误自动重试 2 次 |
 | 规则包 | `backend/app/rules/builtin/`：构思、深化各含 1 份通用 + 3 条线路（爽感 / 质感 / 情感）规则文件，深化另带文风锚定卡规范；生成时按「通用 → 线路 → 文风卡规范」拼成系统提示词 |
-| 工作台 | `/projects/:id/workspace`：九环节步进器 + 三栏（作品信息与四锚点 / 产出流 / 记忆库占位）；流式输出实时渲染 Markdown，思考过程只显示字数不入稿；生成中可随时停止；产物卡分「未开始 / 生成中 / 待确认 / 被拦截 / 已确认」五态；底部输入框写修改意见即带上一版产物重做；已确认产物折叠展示可展开全文 |
+| 工作台 | `/projects/:id/workspace`：九环节步进器 + 三栏（作品信息与四锚点 / 产出流 / 记忆库概览：四本账计数、待确认数与「打开记忆库」入口）；流式输出实时渲染 Markdown，思考过程只显示字数不入稿；生成中可随时停止；产物卡分「未开始 / 生成中 / 待确认 / 被拦截 / 已确认」五态；底部输入框写修改意见即带上一版产物重做；已确认产物折叠展示可展开全文 |
 | G01 深化缺项门控 | 深化产物必须具备故事核四问、红海检测、书名与简介、前三章方向、文风锚定卡五个小节且正文 ≥ 200 字，缺项则停在「被拦截」，不能确认，只能重新生成或提修改意见补齐 |
 | 文风锚定卡 | 深化构思确认时自动把「文风锚定卡」小节内容写入 `anchors/style.md`（带 locked_at / rev 头信息），左侧锚点区显示「已锁定」 |
 | 书稿落地 | `<书稿目录>/prj_xxxxxx/stages/01-idea.md`、`02-concept.md`（YAML frontmatter：stage / title / status / rev / model / updated_at / word_count）；状态在 `.mocore/pipeline.json`（与产物文件自动对账）；每次生成追加 `.mocore/usage.jsonl`（token、耗时、字数） |
@@ -81,9 +81,21 @@
 | 审查（`review`） | 审稿人视角：钩子兑现、节奏、人物走形、锚点冲突，给出定稿修改建议（不拦门控，低温度 0.3） |
 | 定稿（`finalize`） | 带审查报告修订初稿产出定稿；**G11** 定稿字数不得少于初稿；确认后写入 `final.md` 并把书稿的章数 / 字数同步到 `project.yaml`（书架实时可见） |
 | G08 熔断 | 同一章同一环节同一门控连续 3 次失败 → 状态转 `needs_human`（熔断），停止再调模型；手动编辑补齐并通过门控，或修改意见重做通过后解除 |
-| 章节工作区 | `/projects/:id/chapters/:no`：左侧章节目录（按卷分组、定稿 / 进行中 / 未开始圆点）、顶部四环节步进器与上一章 / 下一章、中栏产物卡五态 + 门控 / 熔断 / 软拦截提示 + 修改意见 + 手动编辑、右栏本章看点 / 规划钩子 / 邻章与记忆库占位；工作台点击章节环节或「进入章节工作区 →」直达，定稿后给「下一章」按钮 |
+| 章节工作区 | `/projects/:id/chapters/:no`：左侧章节目录（按卷分组、定稿 / 进行中 / 未开始圆点）、顶部四环节步进器与上一章 / 下一章、中栏产物卡五态 + 门控 / 熔断 / 软拦截提示 + 修改意见 + 手动编辑、右栏本章看点 / 规划钩子 / 邻章与本章记忆库（定稿后一键归纳账本、条目确认 / 驳回 / 重新确认、打开记忆库，窄屏在主栏底部给入口）；工作台点击章节环节或「进入章节工作区 →」直达，定稿后给「下一章」按钮 |
 | 规则包 | 新增 `chapter_frame_*`（通用 + 3 线路）、`draft_*`（通用 + 3 线路）、`review_*`（通用 + 3 线路）、`finalize_common`，共 13 份（累计 34 份）；章节上下文 = 本书信息 + 本章规划（看点 / 钩子 / 上下一章）+ 四个锚点 + 环节素材（上一章结尾 600/800 字、框架、初稿、审查报告），修改重做时再附上一版产物与作者意见 |
 | 温度策略 | 章框架 0.7 / 初稿 0.95 / 审查 0.3 / 定稿 0.6；`usage.jsonl` 每行多带一个 `chapter` 字段 |
+
+### M4 四本账（记忆库）
+
+| 模块 | 说明 |
+|---|---|
+| 四本账存储 | 每部作品 `ledger/` 下四个 JSONL：`characters.jsonl`（人物：姓名 / 别名 / 身份 / 阵营 / 不变特征 / 可变表现 / 当前状态 / 关系 / 首次与最近出场章 / 状态）、`facts.jsonl`（事实：主体 · 谓语 · 客体 / 发生章 / 有效或作废 / 标签 / 备注）、`foreshadows.jsonl`（伏笔：名称 / 埋下章 / 隐藏·待收·已收·放弃 / 预计回收章 / 回收方向 / 禁泄信息 / 回收章）、`summaries.jsonl`（章节摘要：事件 / 人物变化 / 主线推进 / 伏笔处理 / 章末钩子）；每行一条 JSON、原子写，条目带 `confirm`（pending / confirmed / rejected）、`origin`（extract / manual）、`source_chapter` 与取代关系 `supersedes` / `superseded_by` |
+| 定稿后归纳 | 章节定稿确认后，在章节工作区右栏点「从本章定稿归纳账本 →」：用「章节摘要」任务的模型（温度 0.2）+ 新增规则包 `summary_common.md`（累计 35 份），读定稿正文、人物基准、已登记人物名单、已有伏笔与已摘要章节，输出一份 JSON 增量（人物 / 事实 / 伏笔 / 本章摘要）落为**待确认**；非 JSON 输出返回 422 且不落任何条目；重做归纳时先清掉本章上次未确认的归纳条目，已确认或已驳回的不会重复建议；`usage.jsonl` 记 `stage: ledger` |
+| 待确认 → 确认 / 驳回 | 只有**已确认**的条目会进入后续章节上下文，待确认与已驳回的不注入；确认 / 驳回 / 重新确认均幂等；确认摘要时另写出 `chapters/NNNN-标题/summary.yaml`；记忆库页支持编辑（走 `PATCH`）、删除（前端两段式确认）、「＋ 手动新增」（人物 / 事实 / 伏笔 / 摘要，手动新增直接生效） |
+| 取代规则 | 同名人物 / 同名伏笔或同章摘要出现新确认条目时，旧条目自动挂 `superseded_by`（不再生效），新条目记 `supersedes`；删除取代者会恢复旧条目的有效性；上下文只取「已确认且未被取代」的条目 |
+| 上下文注入 | 章节生成（章框架 / 初稿 / 审查 / 定稿）时自动追加「## 记忆库」块：人物卡 ≤ 12 行、有效事实最近 15 条、待收伏笔 ≤ 10 条、最近 3 章摘要，只取来源章早于当前章的条目（手动条目视为全书通用）；SSE `meta` 事件带 `ledger: {characters, facts, foreshadows, summaries}` 计数；当前章未确认前，`context_block` 不含本章条目 |
+| 记忆库页面 | `/projects/:id/ledger`：四个账本页签（总数 + 待确认圆点）、关键词搜索（人名 / 关键词 / 章号，防抖）、确认态筛选（全部 / 待确认 / 已确认 / 已驳回）、顶部显示「待确认 N」与归纳所用「章节摘要」模型、条目卡按账本类型展示字段与来源（第 N 章归纳 / 手动录入 · 时间 · 已被取代）、操作确认生效 / 驳回 / 重新确认 / 编辑 / 删除，窄屏自适应 |
+| 章节与工作台接入 | 章节工作区右栏显示待确认数、四本账计数、归纳入口（定稿未确认时提示、未归纳时按钮、已归纳显示待确认数 + 重新归纳）、本章条目列表与确认 / 驳回 / 重新确认、底部「打开记忆库 →」；工作台右栏显示全书四本账计数与待确认数 + 入口 |
 
 接口（均在 `/api` 下，交互文档：`http://localhost:8787/api/docs`）：
 
@@ -94,6 +106,7 @@
 - 模型服务：`GET /api/models/templates` · `GET/POST /api/models/providers` · `PATCH/DELETE /api/models/providers/{id}` · `POST /api/models/providers/{id}/test` · `POST /api/models/providers/{id}/discover` · `GET/PUT /api/models/routes`
 - 流水线：`GET /api/projects/{id}/pipeline` · `GET/PUT /api/projects/{id}/stages/{stage}` · `POST /api/projects/{id}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/stages/{stage}/confirm`（`stage` 支持 `idea`、`concept`、`character_seed`、`plan_volumes`、`plan_chapters`）
 - 章节：`GET /api/projects/{id}/chapters`（章目录 + 每章四环节状态 / 是否定稿）· `GET /api/projects/{id}/chapters/{no}`（单章详情 + 邻章）· `GET/PUT /api/projects/{id}/chapters/{no}/stages/{stage}` · `POST /api/projects/{id}/chapters/{no}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/chapters/{no}/stages/{stage}/confirm`（`stage` 支持 `chapter_frame`、`draft`、`review`、`finalize`）
+- 四本账（记忆库）：`GET /api/projects/{id}/ledger`（四类计数与待确认总数）· `GET /api/projects/{id}/ledger/{kind}`（`kind` 支持 `characters`、`facts`、`foreshadows`、`summaries`；`?confirm=&q=&chapter=` 过滤，返回条目与计数）· `POST /api/projects/{id}/ledger/{kind}`（手动新增）· `PATCH/DELETE /api/projects/{id}/ledger/{kind}/{item_id}` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/confirm` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/reject` · `GET /api/projects/{id}/chapters/{no}/ledger`（本章条目与计数）· `POST /api/projects/{id}/chapters/{no}/ledger/extract`（从本章定稿归纳账本）
 
 ## 快速开始（Docker / NAS）
 
@@ -141,19 +154,19 @@ npm run dev          # http://localhost:5173
 │   │   ├── main.py         # 入口：/api 路由、静态托管、SPA 回退
 │   │   ├── core/           # config.py（数据目录/书稿目录）、security.py（哈希/会话）、crypto.py（Key 加解密）
 │   │   ├── db.py / deps.py # SQLite（users、sessions）与鉴权依赖
-│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / meta
-│   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / chapter_frame_* / draft_* / review_* / finalize_common / style_card（34 份）
-│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters
-│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）
+│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / ledger / meta
+│   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / chapter_frame_* / draft_* / review_* / finalize_common / summary_common / style_card（35 份）
+│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters / ledger
+│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）、test_m4.py（四本账归纳 / 确认驳回 / 取代 / 上下文注入）
 ├── frontend/               # Vue 3 + TS + Vite + Pinia
 │   └── src/
-│       ├── api.ts / router.ts / meta.ts / stores/auth.ts
-│       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ChapterView / ModelsView
+│       ├── api.ts / router.ts / meta.ts / ledger.ts / stores/auth.ts
+│       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ChapterView / LedgerView / ModelsView
 │       └── components/     # NewProjectModal / StorageModal / ProviderModal / MdView
 └── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
 ```
 
-后续按技术方案增加四本账（人物 / 事实 / 伏笔 / 摘要）与记忆库 UI、G07 / G10 门控、TXT 导出与快照备份。
+四本账（记忆库）已开放；G07 结构废片 / G10 人名一致门控、TXT 导出、快照备份与一键推进按路线图推进。
 
 ## 路线图
 
@@ -163,7 +176,8 @@ npm run dev          # http://localhost:5173
 | M1 模型与构思 ✅ | 能配模型、能出构思和深化稿 | 模型服务管理、Key 加密、连通性测试/模型发现、任务路由、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、构思 → 深化两环节（SSE、确认/修改意见重做、G01 门控、文风锚定卡锁定）、工作台与模型设置页 | 已完成 |
 | M2 开书五环节 ✅ | 从一句话脑洞到章目录 | 人物种子、分卷架构、章目录、G02 门控、四类锚点全部锁定、手动编辑产物、工作台通用化 | 已完成 |
 | M3 章节四环节 ✅ | 走通一章从框架到定稿 | 章框架、初稿、审查、定稿、章节工作区、章节索引与目录、G03–G06 / G08 / G09 / G11、13 份章节规则包 | 已完成 |
-| MVP（v0.1） | 走通一书第一章 | 四本账（记忆库）与上下文装配、G07 / G10 门控、TXT 导出 | 2 周 |
+| M4 四本账（记忆库） ✅ | 定稿回写、确认后注入后续章节 | 人物 / 事实 / 伏笔 / 摘要四个 JSONL 账本、定稿后归纳（`summary` 任务 + `summary_common.md`）、待确认 / 确认 / 驳回 / 手动新增 / 编辑 / 删除、同名取代、上下文注入块与 `meta.ledger`、记忆库页 `/projects/:id/ledger`、章节右栏与工作台右栏接入 | 已完成 |
+| MVP（v0.1） | 走通一书第一章 | G07 / G10 门控、TXT 导出 | 2 周 |
 | v1.0 | 完整闭环 | 一键推进、快照备份、规则包可编辑、TXT 导入、PWA | +3 周 |
 | v1.1 | 打磨 | PWA、暗色、用量统计、路由回退、Git 快照 | +2 周 |
 | v2.0 | 进阶 | 多用户 / 权限、多库、关系图谱、向量检索、拆书对标 | 后续 |

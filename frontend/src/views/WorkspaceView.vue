@@ -6,6 +6,7 @@ import {
   streamSSE,
   type Artifact,
   type ChaptersList,
+  type LedgerSummary,
   type PipelineInfo,
   type Project,
   type Provider,
@@ -26,6 +27,7 @@ const project = ref<Project | null>(null)
 const pipeline = ref<PipelineInfo | null>(null)
 const artifacts = reactive<Record<string, Artifact | null>>({})
 const chaptersList = ref<ChaptersList | null>(null)
+const ledgerSummary = ref<LedgerSummary | null>(null)
 const selected = ref('idea')
 const expanded = ref(false)
 
@@ -224,16 +226,18 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [p, pipe, cfg, provs, chs] = await Promise.all([
+    const [p, pipe, cfg, provs, chs, lsum] = await Promise.all([
       api<Project>(`/projects/${projectId.value}`),
       api<PipelineInfo>(`/projects/${projectId.value}/pipeline`),
       api<RoutesConfig>('/models/routes'),
       api<{ items: Provider[] }>('/models/providers'),
       api<ChaptersList>(`/projects/${projectId.value}/chapters`),
+      api<LedgerSummary>(`/projects/${projectId.value}/ledger`),
     ])
     project.value = p
     pipeline.value = pipe
     chaptersList.value = chs
+    ledgerSummary.value = lsum
     routesCfg.value = cfg
     providers.value = provs.items
     selected.value = pickFocus(pipe)
@@ -696,19 +700,23 @@ onMounted(load)
           </template>
         </main>
 
-        <!-- 右栏：记忆库占位 -->
+        <!-- 右栏：记忆库（四本账） -->
         <aside class="ws-right">
           <div class="mem-head">
             <h3 class="side-title">记忆库</h3>
-            <span class="tag tag-gray">后续开放</span>
+            <span class="tag" :class="(ledgerSummary?.pending_total ?? 0) > 0 ? 'tag-gold' : 'tag-gray'">待确认 {{ ledgerSummary?.pending_total ?? 0 }}</span>
           </div>
           <div class="mem-tabs">
-            <span>人物 0</span><span>事实 0</span><span>伏笔 0</span><span>摘要 0</span>
+            <span>人物 {{ ledgerSummary?.counts.characters.total ?? 0 }}</span>
+            <span>事实 {{ ledgerSummary?.counts.facts.total ?? 0 }}</span>
+            <span>伏笔 {{ ledgerSummary?.counts.foreshadows.total ?? 0 }}</span>
+            <span>摘要 {{ ledgerSummary?.counts.summaries.total ?? 0 }}</span>
           </div>
           <div class="mem-empty">
-            <p>定稿后会从正文里自动归纳人物、事实、伏笔与章节摘要，经你确认后再注入后续章节。</p>
-            <p class="mem-tip">当前版本已开书五环节与章节四环节（章框架 → 初稿 → 审查 → 定稿）；四本账将在后续版本接入。</p>
+            <p>四本账在每章定稿后从正文归纳，经你确认后注入后续章节的章框架、初稿、审查与定稿；未确认或已驳回的条目不会进入上下文。</p>
+            <p class="mem-tip">归纳入口在章节工作区右栏「从本章定稿归纳账本」；这里可以查看和管理全部条目。</p>
           </div>
+          <router-link :to="{ name: 'ledger', params: { id: projectId } }" class="btn btn-ghost btn-sm mem-open">打开记忆库 →</router-link>
         </aside>
       </div>
     </template>
@@ -1291,7 +1299,13 @@ onMounted(load)
   text-decoration: underline;
 }
 
-/* 右栏：记忆库占位 */
+/* 右栏：记忆库 */
+.mem-open {
+  display: block;
+  text-align: center;
+  width: 100%;
+  margin-top: 10px;
+}
 .mem-head {
   display: flex;
   align-items: center;
