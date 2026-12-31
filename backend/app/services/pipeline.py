@@ -127,7 +127,7 @@ def _state_path(project_id: str) -> Path:
 
 
 def _default_state() -> dict[str, Any]:
-    return {"version": 1, "stages": {sid: {"status": "pending"} for sid in STAGES}}
+    return {"version": 1, "stages": {sid: {"status": "pending"} for sid in STAGES}, "chapters": {}}
 
 
 def _save_state(project_id: str, state: dict[str, Any]) -> None:
@@ -150,6 +150,8 @@ def _load_state(project_id: str) -> dict[str, Any]:
             for sid in STAGES:
                 if isinstance(raw["stages"].get(sid), dict):
                     data["stages"][sid] = raw["stages"][sid]
+        if isinstance(raw, dict) and isinstance(raw.get("chapters"), dict):
+            data["chapters"] = raw["chapters"]
 
     changed = False
     for stage in IMPLEMENTED_STAGES:
@@ -354,6 +356,10 @@ def _lock_anchors_for(project_id: str, stage: str, content: str, now: str) -> No
         _write_anchor(project_id, "foreshadow", "plan_volumes", foreshadow, now)
     elif stage == "plan_chapters":
         _write_plan_expectations(project_id, content, now)
+        # 解析章目录，生成章节索引（.mocore/chapters.json），供章节工作区逐章推进
+        from . import chapters as chapters_svc
+
+        chapters_svc.sync_index(project_id)
 
 
 # -------------------------------------------------------------- read outputs

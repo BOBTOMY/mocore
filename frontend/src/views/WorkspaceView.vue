@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   api,
   streamSSE,
   type Artifact,
+  type ChaptersList,
   type PipelineInfo,
   type Project,
   type Provider,
@@ -16,6 +17,7 @@ import { STATUS_LABEL, countChars, fmtDate, fmtDateTime, lineMetaOf } from '../m
 import MdView from '../components/MdView.vue'
 
 const route = useRoute()
+const router = useRouter()
 const projectId = computed(() => String(route.params.id))
 
 const loading = ref(true)
@@ -23,6 +25,7 @@ const loadError = ref('')
 const project = ref<Project | null>(null)
 const pipeline = ref<PipelineInfo | null>(null)
 const artifacts = reactive<Record<string, Artifact | null>>({})
+const chaptersList = ref<ChaptersList | null>(null)
 const selected = ref('idea')
 const expanded = ref(false)
 
@@ -86,6 +89,13 @@ const anchors = computed(() => {
 })
 
 const selectedRoute = computed(() => routeView(selected.value))
+
+/** 章节工作区入口：优先第一本还没定稿的章，否则回到第一章 */
+const firstChapterNo = computed(() => {
+  const items = chaptersList.value?.items ?? []
+  return (items.find((it) => !it.done) ?? items[0])?.no ?? 1
+})
+const chapterWorkspaceLink = computed(() => ({ name: 'chapter', params: { id: projectId.value, no: String(firstChapterNo.value) } }))
 
 const STAGE_INTRO: Record<string, string> = {
   idea: '根据你的一句话脑洞，给出题材判断、核心卖点、目标读者、金手指方向与线路建议。生成后停在「待确认」，你确认后才会进入深化。',
@@ -161,7 +171,19 @@ function pickFocus(pipe: PipelineInfo): string {
   )?.id ?? 'idea'
 }
 
+function isChapterStep(s: StageInfo): boolean {
+  return s.scope === 'chapter'
+}
+
 function stepClass(s: StageInfo): string {
+  if (isChapterStep(s)) {
+    const ready = !!chaptersList.value?.ready
+    if (!ready) return 'future'
+    const total = chaptersList.value?.total ?? 0
+    const done = chaptersList.value?.finalized ?? 0
+    if (total > 0 && done >= total) return 'done'
+    return s.id === 'chapter_frame' ? 'current' : 'future'
+  }
   if (!s.implemented) return 'future'
   if (generatingStage.value === s.id || s.status === 'generating') return 'generating'
   if (s.status === 'confirmed') return 'done'
@@ -172,6 +194,7 @@ function stepClass(s: StageInfo): string {
 function stepMark(s: StageInfo): string {
   const cls = stepClass(s)
   if (cls === 'done') return '✓'
+  if (isChapterStep(s)) return '章'
   if (cls === 'blocked') return '!'
   if (cls === 'generating') return '…'
   return String(s.order + 1)
@@ -201,14 +224,16 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [p, pipe, cfg, provs] = await Promise.all([
+    const [p, pipe, cfg, provs, chs] = await Promise.all([
       api<Project>(`/projects/${projectId.value}`),
       api<PipelineInfo>(`/projects/${projectId.value}/pipeline`),
       api<RoutesConfig>('/models/routes'),
       api<{ items: Provider[] }>('/models/providers'),
+      api<ChaptersList>(`/projects/${projectId.value}/chapters`),
     ])
     project.value = p
     pipeline.value = pipe
+    chaptersList.value = chs
     routesCfg.value = cfg
     providers.value = provs.items
     selected.value = pickFocus(pipe)
@@ -220,7 +245,23 @@ async function load() {
   }
 }
 
+function openChapterWorkspace() {
+  if (generatingStage.value) {
+    flash('正在生成中，请稍候')
+    return
+  }
+  if (!chaptersList.value?.ready) {
+    flash('请先确认「章目录」环节，再进入章节工作区')
+    return
+  }
+  router.push(chapterWorkspaceLink.value)
+}
+
 function selectStage(s: StageInfo) {
+  if (isChapterStep(s)) {
+    openChapterWorkspace()
+    return
+  }
   if (!s.implemented) {
     flash(`「${s.name}」环节将在后续版本开放`)
     return
@@ -300,6 +341,11 @@ async function confirmStage(stage: string) {
     project.value = res.project
     pipeline.value = res.pipeline
     artifacts[stage] = res.artifact
+    try {
+      chaptersList.value = await api<ChaptersList>(`/projects/${projectId.value}/chapters`)
+    } catch {
+      /* ignore */
+    }
     selected.value = pickFocus(res.pipeline)
     expanded.value = false
     revision.value = ''
@@ -401,8 +447,8 @@ onMounted(load)
           :key="s.id"
           class="step"
           :class="[stepClass(s), { active: s.id === selected }]"
-          :disabled="!s.implemented"
-          :title="s.implemented ? `查看「${s.name}」` : `${s.name}：后续版本开放`"
+          :disabled="!s.implemented && !isChapterStep(s)"
+          :title="isChapterStep(s) ? `进入章节工作区，按章推进「${s.name}」` : s.implemented ? `查看「${s.name}」` : `${s.name}：后续版本开放`"
           @click="selectStage(s)"
         >
           <span class="step-dot">{{ stepMark(s) }}</span>
@@ -490,6 +536,23 @@ onMounted(load)
               <div class="card-foot">
                 <button class="btn btn-ghost btn-sm" @click="stop">■ 停止生成</button>
                 <span class="foot-hint">生成完成后自动保存到作品目录，并可随时停下来写修改意见</span>
+              </div>
+            </section>
+
+            <!-- 章节四环节：按章进行 -->
+            <section v-else-if="isChapterStep(selectedInfo)" class="stage-card start">
+              <span class="badge badge-accent">按章进行</span>
+              <h2 class="card-title">{{ selectedInfo.name }} · 章节工作区</h2>
+              <p class="stage-intro">
+                章框架、初稿、审查、定稿这四步按章推进：打开章节工作区选一章，从章框架一路写到定稿。每章确认定稿后，正文会写进
+                <span class="mono">chapters/</span> 并计入书稿字数。
+              </p>
+              <p v-if="chaptersList && chaptersList.total" class="stage-intro">
+                章目录已规划 {{ chaptersList.total }} 章，已定稿 {{ chaptersList.finalized }} 章<template v-if="firstChapterNo"> 下一章从第 {{ firstChapterNo }} 章开始</template>。
+              </p>
+              <div class="card-foot">
+                <router-link v-if="chaptersList?.ready" :to="chapterWorkspaceLink" class="btn btn-primary">进入章节工作区 →</router-link>
+                <span v-else class="foot-hint">需要先确认「章目录」环节，才有章节可以写</span>
               </div>
             </section>
 
@@ -620,6 +683,11 @@ onMounted(load)
                   下一步：
                   <button class="link-btn" @click="selected = nextInfo.id">继续「{{ nextInfo.name }}」→</button>
                 </template>
+                <template v-else-if="isChapterStep(nextInfo)">
+                  <span class="next-dot"></span>「{{ nextInfo.name }}」起按章推进，共 {{ chaptersList?.total ?? 0 }} 章：
+                  <router-link v-if="chaptersList?.ready" :to="chapterWorkspaceLink" class="link-btn">进入章节工作区 →</router-link>
+                  <span v-else>先确认「章目录」环节。</span>
+                </template>
                 <template v-else>
                   <span class="next-dot"></span>「{{ nextInfo.name }}」是下一环节，将在后续版本开放。当前版本先到这里，可以回书架继续开新书。
                 </template>
@@ -639,7 +707,7 @@ onMounted(load)
           </div>
           <div class="mem-empty">
             <p>定稿后会从正文里自动归纳人物、事实、伏笔与章节摘要，经你确认后再注入后续章节。</p>
-            <p class="mem-tip">当前版本已开放开书五环节（构思 → 章目录）；四本账随「章框架 / 初稿」一起开放。</p>
+            <p class="mem-tip">当前版本已开书五环节与章节四环节（章框架 → 初稿 → 审查 → 定稿）；四本账将在后续版本接入。</p>
           </div>
         </aside>
       </div>

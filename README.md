@@ -6,7 +6,7 @@
 书稿以纯文本（Markdown + YAML + JSONL）存在你自己的目录里，手机、平板、电脑浏览器打开的都是同一份；
 模型 API 完全自选（OpenAI 兼容 / Anthropic / Ollama 本地），不绑定任何云服务。
 
-> 当前状态：**M0 骨架 + M1 模型与流水线底座 + M2 开书五环节已完成**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、流水线五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录：SSE 流式生成、待确认 / 确认 / 提修改意见重做、手动编辑产物、G01 / G02 门控、四类锚点锁定）与工作台、模型设置页。章框架、初稿、审查、定稿与四本账按路线图推进。
+> 当前状态：**M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节已完成**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）与章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G06 / G08 / G09 / G11、四类锚点锁定。四本账（记忆库）与 TXT 导出按路线图推进。
 
 ## 能做什么
 
@@ -71,6 +71,20 @@
 | 四类锚点全部落地 | 文风锚定卡（深化确认）、人物基准（人物种子确认）、主线方向与伏笔边界（分卷架构确认），工作台左栏实时显示「已锁定」状态；`GET /pipeline` 返回 `anchors` |
 | 工作台通用化 | 九环节步进器前五步全部可点；产物卡按「未开始 / 生成中 / 待确认 / 被拦截 / 已确认」五态渲染；Markdown 渲染补齐表格与逐行换行（分卷表格、逐章目录不再挤成一段） |
 
+### M3 章节四环节：章框架 → 初稿 → 审查 → 定稿
+
+| 模块 | 说明 |
+|---|---|
+| 章节索引 | 确认「章目录」时解析 `05-plan-chapters.md`（章号 / 标题 / 看点 / 钩子类型 / 所在卷）写入 `.mocore/chapters.json`；每章一个目录 `chapters/0001-碎玉牌/`，内含 `frame.md`、`draft.md`、`review.md`、`final.md` 与 `meta.yaml` |
+| 章框架（`chapter_frame`） | 本章目标 / 承接上章 / 场景节拍 / 冲突与阻碍 / 转折与兑现 / 章末钩子 / 伏笔与回收 / 出场人物 + `本章对应规划：第 N 章《标题》`；**G04** 错章、**G05** 空壳框架（缺节或不足 300 字）拦截 |
+| 初稿（`draft`） | 按已确认的章框架 + 四个锚点 + 上一章结尾写正文；**G03** 初稿前置硬门（框架未确认或未过 G04/G05 直接 409 不调模型）、**G06** 薄章（爽感 1800 / 质感 2500 / 情感 2200 非空白字）、**G09** 软拦截（本章钩子与前两章都相同 → 黄牌提示但不拦确认） |
+| 审查（`review`） | 审稿人视角：钩子兑现、节奏、人物走形、锚点冲突，给出定稿修改建议（不拦门控，低温度 0.3） |
+| 定稿（`finalize`） | 带审查报告修订初稿产出定稿；**G11** 定稿字数不得少于初稿；确认后写入 `final.md` 并把书稿的章数 / 字数同步到 `project.yaml`（书架实时可见） |
+| G08 熔断 | 同一章同一环节同一门控连续 3 次失败 → 状态转 `needs_human`（熔断），停止再调模型；手动编辑补齐并通过门控，或修改意见重做通过后解除 |
+| 章节工作区 | `/projects/:id/chapters/:no`：左侧章节目录（按卷分组、定稿 / 进行中 / 未开始圆点）、顶部四环节步进器与上一章 / 下一章、中栏产物卡五态 + 门控 / 熔断 / 软拦截提示 + 修改意见 + 手动编辑、右栏本章看点 / 规划钩子 / 邻章与记忆库占位；工作台点击章节环节或「进入章节工作区 →」直达，定稿后给「下一章」按钮 |
+| 规则包 | 新增 `chapter_frame_*`（通用 + 3 线路）、`draft_*`（通用 + 3 线路）、`review_*`（通用 + 3 线路）、`finalize_common`，共 13 份（累计 34 份）；章节上下文 = 本书信息 + 本章规划（看点 / 钩子 / 上下一章）+ 四个锚点 + 环节素材（上一章结尾 600/800 字、框架、初稿、审查报告），修改重做时再附上一版产物与作者意见 |
+| 温度策略 | 章框架 0.7 / 初稿 0.95 / 审查 0.3 / 定稿 0.6；`usage.jsonl` 每行多带一个 `chapter` 字段 |
+
 接口（均在 `/api` 下，交互文档：`http://localhost:8787/api/docs`）：
 
 - 基础：`GET /api/health` · `GET /api/setup/status` · `GET /api/meta`
@@ -78,7 +92,8 @@
 - 作品：`GET /api/projects` · `POST /api/projects` · `GET /api/projects/{id}` · `PATCH /api/projects/{id}` · `DELETE /api/projects/{id}?confirm=<书名>`
 - 设置：`GET /api/settings/storage` · `PUT /api/settings/storage`
 - 模型服务：`GET /api/models/templates` · `GET/POST /api/models/providers` · `PATCH/DELETE /api/models/providers/{id}` · `POST /api/models/providers/{id}/test` · `POST /api/models/providers/{id}/discover` · `GET/PUT /api/models/routes`
-- 流水线：`GET /api/projects/{id}/pipeline` · `GET/PUT /api/projects/{id}/stages/{stage}` · `POST /api/projects/{id}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/stages/{stage}/confirm`（`stage` 目前支持 `idea`、`concept`、`character_seed`、`plan_volumes`、`plan_chapters`）
+- 流水线：`GET /api/projects/{id}/pipeline` · `GET/PUT /api/projects/{id}/stages/{stage}` · `POST /api/projects/{id}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/stages/{stage}/confirm`（`stage` 支持 `idea`、`concept`、`character_seed`、`plan_volumes`、`plan_chapters`）
+- 章节：`GET /api/projects/{id}/chapters`（章目录 + 每章四环节状态 / 是否定稿）· `GET /api/projects/{id}/chapters/{no}`（单章详情 + 邻章）· `GET/PUT /api/projects/{id}/chapters/{no}/stages/{stage}` · `POST /api/projects/{id}/chapters/{no}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/chapters/{no}/stages/{stage}/confirm`（`stage` 支持 `chapter_frame`、`draft`、`review`、`finalize`）
 
 ## 快速开始（Docker / NAS）
 
@@ -126,19 +141,19 @@ npm run dev          # http://localhost:5173
 │   │   ├── main.py         # 入口：/api 路由、静态托管、SPA 回退
 │   │   ├── core/           # config.py（数据目录/书稿目录）、security.py（哈希/会话）、crypto.py（Key 加解密）
 │   │   ├── db.py / deps.py # SQLite（users、sessions）与鉴权依赖
-│   │   ├── api/            # auth / projects / settings / models / pipeline / meta
-│   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / style_card
-│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline
-│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）
+│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / meta
+│   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / chapter_frame_* / draft_* / review_* / finalize_common / style_card（34 份）
+│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters
+│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）
 ├── frontend/               # Vue 3 + TS + Vite + Pinia
 │   └── src/
 │       ├── api.ts / router.ts / meta.ts / stores/auth.ts
-│       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ModelsView
+│       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ChapterView / ModelsView
 │       └── components/     # NewProjectModal / StorageModal / ProviderModal / MdView
 └── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
 ```
 
-后续按技术方案增加章框架、初稿、审查、定稿各环节（`app/services/pipeline.py` 已有环节注册与门控骨架）、账本回写与上下文装配器。
+后续按技术方案增加四本账（人物 / 事实 / 伏笔 / 摘要）与记忆库 UI、G07 / G10 门控、TXT 导出与快照备份。
 
 ## 路线图
 
@@ -147,8 +162,9 @@ npm run dev          # http://localhost:5173
 | M0 骨架 ✅ | 能跑起来 | 仓库、Docker 镜像、健康检查、登录、书架、新建作品、数据目录 | 1 周 |
 | M1 模型与构思 ✅ | 能配模型、能出构思和深化稿 | 模型服务管理、Key 加密、连通性测试/模型发现、任务路由、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、构思 → 深化两环节（SSE、确认/修改意见重做、G01 门控、文风锚定卡锁定）、工作台与模型设置页 | 已完成 |
 | M2 开书五环节 ✅ | 从一句话脑洞到章目录 | 人物种子、分卷架构、章目录、G02 门控、四类锚点全部锁定、手动编辑产物、工作台通用化 | 已完成 |
-| MVP（v0.1） | 走通一书第一章 | 章框架、初稿、四本账、门控 G03–G06、TXT 导出 | 4 周 |
-| v1.0 | 完整闭环 | 审查 / 定稿、全套门控、一键推进、快照备份、移动端、规则包可编辑、TXT 导入 | +3 周 |
+| M3 章节四环节 ✅ | 走通一章从框架到定稿 | 章框架、初稿、审查、定稿、章节工作区、章节索引与目录、G03–G06 / G08 / G09 / G11、13 份章节规则包 | 已完成 |
+| MVP（v0.1） | 走通一书第一章 | 四本账（记忆库）与上下文装配、G07 / G10 门控、TXT 导出 | 2 周 |
+| v1.0 | 完整闭环 | 一键推进、快照备份、规则包可编辑、TXT 导入、PWA | +3 周 |
 | v1.1 | 打磨 | PWA、暗色、用量统计、路由回退、Git 快照 | +2 周 |
 | v2.0 | 进阶 | 多用户 / 权限、多库、关系图谱、向量检索、拆书对标 | 后续 |
 

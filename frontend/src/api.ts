@@ -247,3 +247,60 @@ export async function streamSSE(
     }
   }
 }
+
+/* ---------------------------------------------------------------- M3 章节 */
+
+export interface ChapterStageInfo {
+  id: string
+  name: string
+  stage: string
+  title: string
+  exists: boolean
+  status: string
+  content: string | null
+  word_count: number
+  rev: number
+  model: { provider: string; model: string } | null
+  updated_at: string | null
+  confirmed_at: string | null
+  gate: (GateInfo & { soft?: boolean; fail_count?: number; fused?: boolean }) | null
+  error: string | null
+}
+
+export interface ChapterItem {
+  no: number
+  title: string
+  volume: number
+  point: string
+  hook: string
+  statuses: Record<string, string>
+  stage: string
+  done: boolean
+  has_frame: boolean
+  word_count: number
+  final_word_count: number
+}
+
+export interface ChaptersList {
+  ready: boolean
+  plan_confirmed: boolean
+  total: number
+  finalized: number
+  current_stage: string
+  items: ChapterItem[]
+}
+
+export interface ChapterDetail {
+  chapter: { no: number; title: string; volume: number; point: string; hook: string }
+  stages: ChapterStageInfo[]
+  current_stage: string
+  word_count: number
+  prev: { no: number; title: string } | null
+  next: { no: number; title: string } | null
+}
+
+export interface ConfirmChapterResult {
+  project: Project
+  chapter: ChapterDetail
+  artifact: Artifact
+}
