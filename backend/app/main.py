@@ -1,6 +1,7 @@
 """墨核 MoCore 后端入口。
 
 M0：首次初始化 / 登录 / 书架 / 新建作品 / 数据目录 / 预置 DeepSeek 路由；
+M1：模型服务（服务商 CRUD、连通性测试、路由）+ 流水线前两环节（构思 → 深化构思，SSE 流式）；
 同时托管 frontend/dist 的前端静态文件（存在时）。
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db
-from .api import auth, meta, models, projects
+from .api import auth, meta, models, pipeline, projects
 from .api import settings as settings_api
 from .core.config import APP_NAME, APP_VERSION, settings
 from .services.storage import ensure_writable_dir
@@ -44,6 +45,7 @@ api.include_router(meta.router)
 api.include_router(projects.router)
 api.include_router(settings_api.router)
 api.include_router(models.router)
+api.include_router(pipeline.router)
 
 
 @api.get("/health", tags=["health"])

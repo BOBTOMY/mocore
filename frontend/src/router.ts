@@ -3,6 +3,8 @@ import { useAuthStore } from './stores/auth'
 import SetupView from './views/SetupView.vue'
 import LoginView from './views/LoginView.vue'
 import ShelfView from './views/ShelfView.vue'
+import WorkspaceView from './views/WorkspaceView.vue'
+import ModelsView from './views/ModelsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -10,8 +12,13 @@ const router = createRouter({
     { path: '/setup', name: 'setup', component: SetupView },
     { path: '/login', name: 'login', component: LoginView },
     { path: '/', name: 'shelf', component: ShelfView },
+    { path: '/projects/:id/workspace', name: 'workspace', component: WorkspaceView },
+    { path: '/settings/models', name: 'models', component: ModelsView },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
+  scrollBehavior() {
+    return { top: 0 }
+  },
 })
 
 router.beforeEach(async (to) => {

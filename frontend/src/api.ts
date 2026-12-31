@@ -79,3 +79,163 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   return data as T
 }
+
+/* ---------------------------------------------------------------- M1 类型 */
+
+export interface ModelInfo {
+  id: string
+  label: string
+  context_window: number
+  max_output: number
+  supports_structured: boolean
+  reasoning: string | null
+}
+
+export interface Provider {
+  id: string
+  name: string
+  protocol: 'openai' | 'anthropic' | 'ollama' | string
+  protocol_label: string
+  kind: 'cloud' | 'local' | string
+  base_url: string
+  default: boolean
+  has_key: boolean
+  key_masked: string | null
+  models: ModelInfo[]
+  discovered?: string[]
+}
+
+export interface ProviderTemplate {
+  key: string
+  name: string
+  protocol: string
+  base_url: string
+  models: ModelInfo[]
+}
+
+export interface TaskDef {
+  id: string
+  label: string
+  desc: string
+}
+
+export interface RouteRef {
+  provider: string
+  model: string
+  reasoning?: string
+}
+
+export interface RoutesConfig {
+  mode: 'fine' | 'unified'
+  routes: Record<string, RouteRef>
+  unified: RouteRef
+  tasks: TaskDef[]
+}
+
+export interface GateInfo {
+  id: string
+  name: string
+  ok: boolean
+  missing: string[]
+  message: string
+}
+
+export interface StageInfo {
+  id: string
+  name: string
+  order: number
+  scope: string
+  implemented: boolean
+  status: string
+  rev: number | null
+  model: { provider: string; model: string } | null
+  updated_at: string | null
+  confirmed_at: string | null
+  gate: GateInfo | null
+  error: string | null
+  has_artifact: boolean
+  is_current: boolean
+}
+
+export interface PipelineInfo {
+  project_id: string
+  current_stage: string
+  stages: StageInfo[]
+}
+
+export interface Artifact {
+  stage: string
+  title: string
+  exists: boolean
+  status: string
+  content: string | null
+  word_count: number
+  rev: number
+  model: { provider: string; model: string } | null
+  updated_at: string | null
+  gate: GateInfo | null
+  error?: string | null
+}
+
+export interface TestResult {
+  ok: boolean
+  latency_ms: number
+  message: string
+  models: string[]
+  provider_id?: string
+}
+
+/* ------------------------------------------------------------- SSE 流式 */
+
+export async function streamSSE(
+  path: string,
+  body: unknown,
+  onEvent: (event: string, data: any) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`/api${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(body ?? {}),
+    signal,
+  })
+  if (!res.ok) {
+    let detail = `请求失败（${res.status}）`
+    try {
+      const data = await res.json()
+      if (typeof data?.detail === 'string') detail = data.detail
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(res.status, detail)
+  }
+  if (!res.body) throw new ApiError(500, '当前浏览器不支持流式响应')
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx = buffer.indexOf('\n\n')
+    while (idx !== -1) {
+      const raw = buffer.slice(0, idx)
+      buffer = buffer.slice(idx + 2)
+      let event = 'message'
+      const dataLines: string[] = []
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+      }
+      if (dataLines.length) {
+        try {
+          onEvent(event, JSON.parse(dataLines.join('\n')))
+        } catch {
+          /* 忽略格式不对的片段 */
+        }
+      }
+      idx = buffer.indexOf('\n\n')
+    }
+  }
+}

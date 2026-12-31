@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, type GenreLine, type Project, type StorageInfo } from '../api'
 import { useAuthStore } from '../stores/auth'
+import { STATUS_LABEL, lineMetaOf } from '../meta'
 import NewProjectModal from '../components/NewProjectModal.vue'
 import StorageModal from '../components/StorageModal.vue'
 
@@ -18,11 +19,6 @@ const toast = ref('')
 const loading = ref(true)
 const loadError = ref('')
 
-const LINE_META: Record<string, { name: string; cls: string; hue: number }> = {
-  'shuang-gan': { name: '爽感线', cls: 'tag-accent', hue: 12 },
-  'zhi-gan': { name: '质感线', cls: 'tag-jade', hue: 168 },
-  'qing-gan': { name: '情感女频线', cls: 'tag-gold', hue: 38 },
-}
 const STAGE_LABEL: Record<string, string> = {
   idea: '构思',
   concept: '深化',
@@ -34,12 +30,6 @@ const STAGE_LABEL: Record<string, string> = {
   review: '审查',
   finalize: '定稿',
 }
-const STATUS_LABEL: Record<string, string> = {
-  ideating: '构思中',
-  writing: '写作中',
-  paused: '暂停',
-  completed: '已完本',
-}
 
 const writingCount = computed(() => projects.value.filter((p) => p.status === 'writing').length)
 const shortBooksDir = computed(() => {
@@ -49,10 +39,13 @@ const shortBooksDir = computed(() => {
 })
 
 function lineName(id: string) {
-  return LINE_META[id]?.name ?? id
+  return lineMetaOf(id).name
 }
 function lineCls(id: string) {
-  return LINE_META[id]?.cls ?? 'tag-gray'
+  return lineMetaOf(id).cls
+}
+function openProject(p: Project) {
+  router.push({ name: 'workspace', params: { id: p.id } })
 }
 function stageLabel(stage: string) {
   return STAGE_LABEL[stage] ?? stage
@@ -69,7 +62,7 @@ function progressOf(p: Project) {
   return Math.max(4, Math.round((p.stage_index / 8) * 100))
 }
 function coverStyle(p: Project) {
-  const hue = LINE_META[p.genre_line]?.hue ?? 30
+  const hue = lineMetaOf(p.genre_line).hue
   return {
     background: `linear-gradient(160deg, hsl(${hue} 32% 34%), hsl(${hue + 12} 36% 17%))`,
   }
@@ -140,6 +133,7 @@ onMounted(loadAll)
       <span class="tb-title">我的书稿库</span>
       <div class="spacer"></div>
 
+      <router-link to="/settings/models" class="tb-link">模型服务</router-link>
       <button class="storage-pill" :title="storage?.books_dir || ''" @click="showStorage = true">
         <span class="dot" :class="{ bad: storage && !storage.writable }"></span>
         <span>存储：{{ shortBooksDir }}</span>
@@ -168,7 +162,16 @@ onMounted(loadAll)
           共 {{ projects.length }} 部作品<template v-if="writingCount"> · 写作中 {{ writingCount }} 部</template>
         </div>
         <div class="grid">
-          <article v-for="p in projects" :key="p.id" class="book-card">
+          <article
+            v-for="p in projects"
+            :key="p.id"
+            class="book-card"
+            role="button"
+            tabindex="0"
+            :title="`打开《${p.name}》工作台`"
+            @click="openProject(p)"
+            @keydown.enter="openProject(p)"
+          >
             <div class="cover" :style="coverStyle(p)">
               <span class="cover-name">{{ p.name }}</span>
             </div>
@@ -239,6 +242,16 @@ onMounted(loadAll)
 .spacer {
   flex: 1;
 }
+.tb-link {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.tb-link:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
 .storage-pill {
   display: inline-flex;
   align-items: center;
@@ -301,6 +314,11 @@ onMounted(loadAll)
   overflow: hidden;
   box-shadow: 0 1px 2px rgba(31, 29, 26, 0.03);
   transition: transform 0.15s, box-shadow 0.15s;
+  cursor: pointer;
+}
+.book-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .book-card:hover {
   transform: translateY(-2px);

@@ -208,3 +208,42 @@ def delete_project(project_id: str, confirm: str) -> None:
     if confirm != project.get("name"):
         raise ProjectError(400, "确认书名不匹配，未删除")
     shutil.rmtree(_project_dir(project_id))
+
+
+# ---------------------------------------------------------------------------
+# M1 起新增的公共访问器（流水线等模块复用这里的路径与原子写）
+
+STAGE_NAMES: dict[str, str] = {
+    "idea": "构思",
+    "concept": "深化构思",
+    "character_seed": "人物种子",
+    "plan_volumes": "分卷架构",
+    "plan_chapters": "章目录",
+    "chapter_frame": "章框架",
+    "draft": "初稿",
+    "review": "审查",
+    "finalize": "定稿",
+}
+
+
+def project_dir(project_id: str) -> Path:
+    return _project_dir(project_id)
+
+
+def load_project(project_id: str) -> dict[str, Any]:
+    return _load(project_id)
+
+
+def save_project(project_id: str, project: dict[str, Any]) -> None:
+    """写回 project.yaml；文件名里的 id 以 project['id'] 为准。"""
+    project["id"] = project_id
+    _dump(project)
+
+
+def touch_project(project_id: str, **fields: Any) -> dict[str, Any]:
+    """局部更新 project.yaml 字段并刷新 updated_at。"""
+    project = _load(project_id)
+    project.update(fields)
+    project["updated_at"] = _now()
+    _dump(project)
+    return project
