@@ -58,13 +58,16 @@
 git clone https://github.com/BOBTOMY/mocore.git
 cd mocore
 
-# 构建镜像（国内网络慢时加镜像源参数，见下方注释）
-docker build -t mocore:latest .
+# 构建镜像：必须指定 linux/amd64（飞牛 NAS 是 x86_64；Apple Silicon 的 M1–M4 Mac 默认会构建成 arm64，NAS 上跑不了）
+docker buildx build --platform linux/amd64 -t mocore:latest --load .
 
 # 国内网络如需镜像源：
-# docker build -t mocore:latest \
+# docker buildx build --platform linux/amd64 -t mocore:latest --load \
 #   --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
 #   --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple .
+
+# 导出前先确认架构是 linux/amd64（不是就重新构建）
+docker image inspect mocore:latest --format '{{.Os}}/{{.Architecture}}'
 
 # 导出为 .tar（走飞牛界面导入用这个，约 500–700 MB）
 docker save -o mocore-latest.tar mocore:latest
@@ -72,6 +75,10 @@ docker save -o mocore-latest.tar mocore:latest
 # 或者导出为 gzip 压缩包（体积小，适合传输；但飞牛「从 NAS 文件添加」不认 .tar.gz，需先解压或走 SSH docker load）
 docker save mocore:latest | gzip > mocore-latest.tar.gz
 ```
+
+> - **Mac（M 系列芯片）必看**：不指定 `--platform linux/amd64` 时 `docker build` 产物是 `linux/arm64`，导入飞牛后启动会报 `exec format error`（或容器立即退出、日志报 `exec user process caused: exec format error`）。
+> - 没有 `docker buildx` 的旧版 Docker Desktop 先升级，或改用 `docker build --platform linux/amd64 -t mocore:latest .`；在 Docker Desktop → Settings → General 里勾选 **Use Rosetta for x86/amd64 emulation on Apple Silicon**（或 BuildKit 默认 QEMU 模拟）能让交叉构建更顺。
+> - 交叉构建会自动用 QEMU 模拟 amd64 环境，耗时比本机构建长一些（约 5–15 分钟）；不想折腾交叉构建就直接走**路线 B**（在飞牛 NAS 本机 SSH 构建，x86 原生，不需要 `--platform`）。
 
 > 如果你已经有构建好的镜像包（同事 / 自己之前导出的 `mocore-latest.tar.gz`），跳过这一步直接看 2.2。
 
@@ -256,6 +263,7 @@ ls -la /vol1/1000/novels/mocore/novels/<作品ID>/ # project.yaml、stages/、ch
 | 现象 | 原因 / 处理 |
 |---|---|
 | 页面打不开，`/api/health` 也连不上 | ① `sudo docker ps` 看容器是否 Up；② 确认访问的是 NAS 的局域网 IP 不是 `localhost`；③ 端口是不是被别的服务占用了（换 `"18787:8787"` 后访问 18787）；④ 检查飞牛防火墙是否放行 8787/TCP（仅局域网） |
+| 容器起不来 / 日志报 `exec format error`、`exec user process caused: exec format error` | 镜像架构不对：多半是在 M 系列 Mac 上默认构建出了 `linux/arm64` 镜像，x86 飞牛跑不了。在电脑上执行 `docker image inspect mocore:latest --format '{{.Os}}/{{.Architecture}}'` 确认是 `linux/amd64`；不是就 `docker buildx build --platform linux/amd64 -t mocore:latest --load .` 重新构建并重新导出导入（或在 NAS 上走路线 B 源码构建，x86 原生） |
 | 容器起不来，日志报 `ModuleNotFoundError: No module named 'httpx'` | 这是修复前的旧镜像 / 旧代码。走路线 B 请 `git pull` 后重建；走路线 A 请重新构建导出镜像 |
 | 页面时间差 8 小时（显示 UTC） | 旧镜像没装 tzdata。拉最新代码重建（现版本 Dockerfile 已内置 `TZ=Asia/Shanghai` + tzdata），并确认 compose 里有 `TZ=Asia/Shanghai` |
 | 「本地镜像 → 添加镜像」里选不到 `.tar.gz` 文件 | 飞牛界面只认 `.tar`：用 `gunzip -k xxx.tar.gz`（电脑/SSH）或 7-Zip / 飞牛文件管理解压一次得到 `.tar` 再导入；或直接用 SSH `sudo docker load -i xxx.tar.gz`（原生支持 gzip，无需解压） |
