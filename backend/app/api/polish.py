@@ -32,9 +32,20 @@ class RewritePayload(TargetPayload):
     reference: str = ""
 
 
-class ApplyPayload(TargetPayload):
+class ApplyEditPayload(BaseModel):
+    selected_text: str
     revised_text: str
+
+
+class ApplyPayload(BaseModel):
+    target: str = "stage"  # stage | chapter
+    stage: str
+    chapter_no: int | None = None
     base_rev: int | None = None
+    # 修改清单批量应用：edits 优先；旧的单条字段（selected_text + revised_text）继续兼容
+    edits: list[ApplyEditPayload] | None = None
+    selected_text: str | None = None
+    revised_text: str | None = None
 
 
 def _http(exc: PolishError) -> HTTPException:
@@ -89,13 +100,18 @@ def rewrite(project_id: str, payload: RewritePayload) -> StreamingResponse:
 @router.post("/apply")
 def apply(project_id: str, payload: ApplyPayload) -> dict:
     try:
-        return svc.apply_rewrite(
+        if payload.edits is not None:
+            edits = [{"selected_text": e.selected_text, "revised_text": e.revised_text} for e in payload.edits]
+        elif payload.selected_text is not None or payload.revised_text is not None:
+            edits = [{"selected_text": payload.selected_text or "", "revised_text": payload.revised_text or ""}]
+        else:
+            raise PolishError(422, "没有可应用的修改")
+        return svc.apply_edits(
             project_id,
             payload.target,
             payload.stage,
             payload.chapter_no,
-            payload.selected_text,
-            payload.revised_text,
+            edits,
             payload.base_rev,
         )
     except PolishError as exc:

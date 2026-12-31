@@ -545,7 +545,25 @@ export interface PolishMeta {
   stage?: string
 }
 
+export interface PolishReplacement {
+  start: number
+  end: number
+  old: string
+  new: string
+}
+
 export interface PolishApplied {
   artifact: ChapterStageInfo & Artifact
-  replaced: { start: number; end: number; old: string; new: string }
+  applied: number
+  replaced: PolishReplacement[]
+}
+
+/** 修改清单里待应用的一处局部改写（只存在前端内存，点「应用全部」才写盘） */
+export interface PolishPendingEdit {
+  id: string
+  selectedText: string
+  revisedText: string
+  wordOld: number
+  wordNew: number
+  adoptedAt: number
 }

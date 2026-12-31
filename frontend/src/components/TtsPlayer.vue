@@ -151,6 +151,16 @@ function stop() {
   idx.value = 0
 }
 
+/** 打开局部打磨面板时自动暂停（保留进度，可在朗读条上继续） */
+function pause() {
+  if (!supported) return
+  if (playing.value) {
+    window.speechSynthesis.pause()
+    playing.value = false
+    paused.value = true
+  }
+}
+
 function onRate() {
   try {
     localStorage.setItem('mocore.tts.rate', String(rate.value))
@@ -188,7 +198,7 @@ onBeforeUnmount(() => {
   }
 })
 
-defineExpose({ start, stop })
+defineExpose({ start, stop, pause })
 </script>
 
 <template>

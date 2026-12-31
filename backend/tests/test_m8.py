@@ -235,8 +235,9 @@ def test_m8_polish_stage_discuss_rewrite_apply(client, monkeypatch):
     assert r.status_code == 200, r.text
     body = r.json()
     art = body["artifact"]
-    assert body["replaced"]["old"] == "一个被逐出师门的杂役"
-    assert body["replaced"]["new"] == "一个被赶出山门的杂役"
+    assert body["applied"] == 1 and len(body["replaced"]) == 1
+    assert body["replaced"][0]["old"] == "一个被逐出师门的杂役"
+    assert body["replaced"][0]["new"] == "一个被赶出山门的杂役"
     assert art["rev"] == 2 and art["status"] in ("awaiting_confirm", "blocked")
     assert "一个被赶出山门的杂役" in art["content"] and "一个被逐出师门的杂役" not in art["content"]
     assert art["content"] == T2.IDEA_TEXT.replace("一个被逐出师门的杂役", "一个被赶出山门的杂役", 1).strip()
@@ -353,3 +354,163 @@ def test_m8_polish_chapter_artifact(client, monkeypatch):
         },
     )
     assert r.status_code == 409
+
+    # 批量：同一段文字在初稿里出现多次，两条相同选区依次落到两个不同位置；一次写盘 rev +1
+    old_count = art["content"].count("灶膛里的火塌了半截")
+    assert old_count >= 2
+    r = c.post(
+        f"/api/projects/{pid}/polish/apply",
+        json={
+            "target": "chapter",
+            "chapter_no": 1,
+            "stage": "draft",
+            "base_rev": 2,
+            "edits": [
+                {"selected_text": "灶膛里的火塌了半截", "revised_text": "灶膛里的火塌下去半截"},
+                {"selected_text": "灶膛里的火塌了半截", "revised_text": "灶膛里的火塌下去半截"},
+            ],
+        },
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["applied"] == 2 and body["artifact"]["rev"] == 3
+    assert body["artifact"]["status"] == "awaiting_confirm" and body["artifact"]["gate"]["ok"] is True
+    assert body["replaced"][0]["start"] < body["replaced"][1]["start"]
+    assert body["artifact"]["content"].count("灶膛里的火塌了半截") == old_count - 2
+    assert body["artifact"]["content"].count("灶膛里的火塌下去半截") == 3
+    assert body["artifact"]["word_count"] == len("".join(body["artifact"]["content"].split()))
+
+
+def test_m8_polish_batch_apply_stage_atomic(client, monkeypatch):
+    """书级产物批量应用：两处一次写盘；任一条失败整批不落盘并指明第几条。"""
+    c, tmp_path = client
+    pid = _boot(c)
+
+    from app.services import llm, polish
+
+    script = {"text": "", "calls": []}
+    monkeypatch.setattr(llm, "stream_chat", _fake_stream_factory(script))
+    script["text"] = T2.IDEA_TEXT
+    assert _read_sse(c, f"/api/projects/{pid}/stages/idea/generate", {"action": "next"})[-1][0] == "done"
+    url = f"/api/projects/{pid}/polish/apply"
+    base = {"target": "stage", "stage": "idea"}
+
+    # 空清单 / 什么字段都没给 → 422
+    assert c.post(url, json={**base, "edits": [], "base_rev": 1}).status_code == 422
+    assert c.post(url, json={**base, "base_rev": 1}).status_code == 422
+    # 缺少改写结果 → 422 且指明第几条
+    r = c.post(url, json={**base, "base_rev": 1, "edits": [{"selected_text": "一个被逐出师门的杂役", "revised_text": "  "}]})
+    assert r.status_code == 422 and "第 1 条" in r.json()["detail"]
+    # 改写结果与原文相同 → 422 且指明第几条
+    r = c.post(
+        url,
+        json={**base, "base_rev": 1, "edits": [{"selected_text": "一个被逐出师门的杂役", "revised_text": "一个被逐出师门的杂役"}]},
+    )
+    assert r.status_code == 422 and "第 1 条" in r.json()["detail"]
+
+    # 两处一起改 → 一次写盘：rev 只 +1
+    r = c.post(
+        url,
+        json={
+            **base,
+            "base_rev": 1,
+            "edits": [
+                {"selected_text": "一个被逐出师门的杂役", "revised_text": "一个被赶出山门的杂役"},
+                {"selected_text": "一路打回宗门大比", "revised_text": "一路杀回宗门大比"},
+            ],
+        },
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["applied"] == 2 and len(body["replaced"]) == 2
+    art = body["artifact"]
+    assert art["rev"] == 2 and art["status"] in ("awaiting_confirm", "blocked")
+    expected = T2.IDEA_TEXT.replace("一个被逐出师门的杂役", "一个被赶出山门的杂役", 1).replace("一路打回宗门大比", "一路杀回宗门大比", 1).strip()
+    assert art["content"] == expected
+    assert body["replaced"][0]["start"] < body["replaced"][1]["start"]
+    assert body["replaced"][0]["old"] == "一个被逐出师门的杂役" and body["replaced"][0]["new"] == "一个被赶出山门的杂役"
+    assert art["word_count"] == len("".join(art["content"].split()))
+
+    # 任一条定位失败 → 整批不落盘，指明第 2 条
+    r = c.post(
+        url,
+        json={
+            **base,
+            "base_rev": 2,
+            "edits": [
+                {"selected_text": "残缺的宗门考核玉符", "revised_text": "残缺的宗门考校玉符"},
+                {"selected_text": "正文里根本没有这句话", "revised_text": "随便改改"},
+            ],
+        },
+    )
+    assert r.status_code == 422 and "第 2 条" in r.json()["detail"]
+    after = c.get(f"/api/projects/{pid}/stages/idea").json()
+    assert after["rev"] == 2 and after["content"] == expected
+    assert "残缺的宗门考校玉符" not in after["content"]
+
+    # 两条选区重叠（同一处文字只出现一次却提交了两条）→ 422 指出第 2 条
+    r = c.post(
+        url,
+        json={
+            **base,
+            "base_rev": 2,
+            "edits": [
+                {"selected_text": "残缺的宗门考核玉符", "revised_text": "残缺的宗门考校玉符"},
+                {"selected_text": "残缺的宗门考核玉符", "revised_text": "残缺的宗门考校玉牌"},
+            ],
+        },
+    )
+    assert r.status_code == 422 and "第 2 条" in r.json()["detail"]
+    assert c.get(f"/api/projects/{pid}/stages/idea").json()["rev"] == 2
+
+    # base_rev 过期 → 409
+    r = c.post(
+        url,
+        json={**base, "base_rev": 1, "edits": [{"selected_text": "残缺的宗门考核玉符", "revised_text": "残缺的宗门考校玉符"}]},
+    )
+    assert r.status_code == 409
+    assert c.get(f"/api/projects/{pid}/stages/idea").json()["rev"] == 2
+
+    # 同一关键词出现多次：两条相同选区依次落到前面的两个不同位置
+    assert T2.IDEA_TEXT.count("宗门") == 4
+    r = c.post(
+        url,
+        json={
+            **base,
+            "base_rev": 2,
+            "edits": [
+                {"selected_text": "宗门", "revised_text": "山门"},
+                {"selected_text": "宗门", "revised_text": "门派"},
+            ],
+        },
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["applied"] == 2 and body["artifact"]["rev"] == 3
+    assert body["replaced"][0]["start"] < body["replaced"][1]["start"]
+    assert body["replaced"][0]["new"] == "山门" and body["replaced"][1]["new"] == "门派"
+    assert body["artifact"]["content"].count("宗门") == 2
+    assert body["artifact"]["content"].count("山门") == 2  # 先前替换出的「山门」+ 这次新增的一处
+
+    # 已确认产物上批量应用：确认状态保持，版本号 +1
+    assert c.post(f"/api/projects/{pid}/stages/idea/confirm").status_code == 200
+    r = c.post(
+        url,
+        json={
+            **base,
+            "base_rev": 3,
+            "edits": [
+                {"selected_text": "残缺的宗门考核玉符", "revised_text": "残缺的宗门考校玉符"},
+                {"selected_text": "与爽感线匹配", "revised_text": "与爽感线完全匹配"},
+            ],
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["artifact"]["status"] == "confirmed" and r.json()["artifact"]["rev"] == 4
+
+    # locate_selection 的 start_at 参数与 _locate_free 行为
+    raw_text = "# 标题\n\n雨落下来，他站着没动。雨落下来，他还是没动。\n"
+    assert polish.locate_selection(raw_text, "雨落下来") == (6, 10)
+    assert polish.locate_selection(raw_text, "雨落下来", 10) == (17, 21)
+    assert polish._locate_free(raw_text, "雨落下来", [(6, 10)]) == (17, 21)
+    assert polish._locate_free(raw_text, "雨落下来", [(6, 10), (17, 21)]) is None

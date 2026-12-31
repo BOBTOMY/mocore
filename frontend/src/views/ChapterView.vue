@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   api,
@@ -27,9 +27,11 @@ import { CONFIRM_LABEL, LEDGER_KINDS, LEDGER_LABEL, ledgerSummaryLine, ledgerTit
 import { downloadFrom } from '../download'
 import { countChars, fmtDateTime, lineMetaOf } from '../meta'
 import MdView from '../components/MdView.vue'
-import SelectionPolishDrawer from '../components/SelectionPolishDrawer.vue'
+import PolishingPanel from '../components/PolishingPanel.vue'
+import SelectionToolbar from '../components/SelectionToolbar.vue'
 import TtsPlayer from '../components/TtsPlayer.vue'
 import { markdownToPlain } from '../text'
+import { useSelectionPolish } from '../composables/useSelectionPolish'
 
 const route = useRoute()
 const router = useRouter()
@@ -82,15 +84,31 @@ const stages = computed<ChapterStageInfo[]>(() => detail.value?.stages ?? [])
 const selectedInfo = computed<ChapterStageInfo | null>(() => stages.value.find((s) => s.stage === selected.value) ?? null)
 const selectedArtifact = computed<ChapterStageInfo | null>(() => (selectedInfo.value?.exists ? selectedInfo.value : null))
 
-/* 局部打磨：选中正文片段 → 讨论 / 局部改写 → 应用回写 */
-const contentWrapEl = ref<HTMLElement | null>(null)
-const selText = ref('')
-const polish = reactive<{ open: boolean; mode: 'discuss' | 'rewrite'; text: string }>({ open: false, mode: 'discuss', text: '' })
-
 /* 语音朗读：走浏览器内置 TTS，不消耗模型额度 */
 const ttsOn = ref(false)
 const ttsRef = ref<InstanceType<typeof TtsPlayer> | null>(null)
 const ttsText = computed(() => markdownToPlain(selectedArtifact.value?.content || ''))
+
+/* 局部打磨：选中正文片段 → 浮动工具条 → 停靠面板（讨论 / 改写 / 修改清单） */
+const contentWrapEl = ref<HTMLElement | null>(null)
+const {
+  selText,
+  selPos,
+  polish,
+  pending,
+  pendingCount,
+  clearSel,
+  openPolish,
+  togglePolishPanel,
+  closePolish,
+  clearAfterAdopt,
+  beginToolbarPress,
+  endToolbarPress,
+} = useSelectionPolish({
+  contentWrap: contentWrapEl,
+  pendingKey: () => `${chapterNo.value}:${selected.value}`,
+  onPanelOpen: () => ttsRef.value?.pause(),
+})
 const isStreaming = computed(() => generatingStage.value === selected.value)
 const lineMeta = computed(() => lineMetaOf(project.value?.genre_line))
 const workspaceLink = computed(() => ({ name: 'workspace', params: { id: projectId.value } }))
@@ -574,48 +592,31 @@ async function rejectLedger(kind: LedgerKind, item: LedgerEntry) {
 
 /* ------------------------------------------------------------ 局部打磨 */
 
-function onSelectionChange() {
-  const el = contentWrapEl.value
-  if (!el) {
-    selText.value = ''
-    return
-  }
-  const sel = window.getSelection()
-  if (!sel || sel.isCollapsed || !sel.rangeCount) {
-    selText.value = ''
-    return
-  }
-  const range = sel.getRangeAt(0)
-  if (!el.contains(range.commonAncestorContainer)) {
-    selText.value = ''
-    return
-  }
-  const text = sel.toString().trim()
-  selText.value = text.length >= 2 ? text : ''
+function openPolishFromBar(mode: 'discuss' | 'rewrite') {
+  if (!selectedArtifact.value) return
+  const changed = openPolish(mode)
+  if (changed) flash('已切换到新选区，上一段的讨论与未采用改写已清空（修改清单不受影响）')
 }
 
-function clearSel() {
-  selText.value = ''
-  window.getSelection()?.removeAllRanges()
+function onPolishAdopted() {
+  clearAfterAdopt()
+  flash(`已加入修改清单（${pending.value.length} 处），可继续选下一段，或在「清单」里一次应用`)
 }
 
-function openPolish(mode: 'discuss' | 'rewrite') {
-  if (!selText.value || !selectedArtifact.value) return
-  polish.text = selText.value
-  polish.mode = mode
-  polish.open = true
+async function onPolishRefresh() {
+  await refreshAll()
+  flash('已刷新正文，修改清单已保留，请重新点「应用全部」')
 }
 
 async function onPolishApplied(res: PolishApplied) {
-  polish.open = false
-  polish.text = ''
-  clearSel()
+  closePolish()
+  clearAfterAdopt()
   await refreshAll()
   const bad = res.artifact.status === 'blocked' || res.artifact.status === 'needs_human'
   flash(
     bad
-      ? `已应用局部改写，但门控仍未通过，请继续补齐缺项（第 ${res.artifact.rev} 版）`
-      : `已应用局部改写，更新为第 ${res.artifact.rev} 版（仅替换选中的片段）`,
+      ? `已应用 ${res.applied} 处修改，但门控仍未通过，请继续补齐缺项（第 ${res.artifact.rev} 版）`
+      : `已应用 ${res.applied} 处修改，更新为第 ${res.artifact.rev} 版（可到「快照」回滚）`,
     bad,
   )
 }
@@ -647,29 +648,25 @@ function isVolStart(idx: number): boolean {
 }
 
 onMounted(() => {
-  document.addEventListener('selectionchange', onSelectionChange)
   load()
 })
 onBeforeUnmount(() => {
-  document.removeEventListener('selectionchange', onSelectionChange)
   ttsOn.value = false
 })
 watch(
   () => route.params.no,
   () => {
     if (route.name === 'chapter') {
-      selText.value = ''
-      polish.open = false
-      polish.text = ''
+      clearSel()
+      closePolish()
       ttsOn.value = false
       load()
     }
   },
 )
 watch(selected, () => {
-  selText.value = ''
-  polish.open = false
-  polish.text = ''
+  clearSel()
+  closePolish()
   ttsOn.value = false
 })
 </script>
@@ -733,7 +730,7 @@ watch(selected, () => {
         </span>
       </nav>
 
-      <div class="ws-body">
+      <div class="ws-body" :class="{ 'has-panel': polish.open }">
         <!-- 左栏：章节目录 -->
         <aside class="ws-left">
           <section class="side-block">
@@ -933,6 +930,15 @@ watch(selected, () => {
                   >
                     {{ ttsOn ? '🔇 关闭朗读' : '🔊 朗读' }}
                   </button>
+                  <button
+                    class="btn btn-ghost btn-sm polish-trigger"
+                    :class="{ on: polish.open }"
+                    :disabled="!!generatingStage || editing"
+                    :title="polish.open ? '收起局部打磨面板' : '打开局部打磨面板：讨论 / 改写 / 修改清单'"
+                    @click="togglePolishPanel"
+                  >
+                    ✎ 局部打磨<span v-if="pendingCount" class="polish-count">{{ pendingCount }}</span>
+                  </button>
                 </div>
 
                 <template v-if="editing && selectedInfo.status !== 'confirmed'">
@@ -950,25 +956,17 @@ watch(selected, () => {
                     ref="contentWrapEl"
                     class="card-content"
                     :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }"
-                    @mouseup="onSelectionChange"
-                    @touchend="onSelectionChange"
                   >
                     <MdView :content="selectedInfo.content || ''" />
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && !expanded" class="collapse-bar">
                     <button class="btn btn-text btn-sm" @click="expanded = true">展开全文 ↓</button>
                   </div>
-                  <div v-if="selText" class="sel-bar">
-                    <span class="sel-bar-text">已选 {{ selText.replace(/\s+/g, '').length }} 字：{{ selText.slice(0, 26) }}{{ selText.length > 26 ? '…' : '' }}</span>
-                    <button class="btn btn-ghost btn-sm" @click="openPolish('discuss')">💬 讨论</button>
-                    <button class="btn btn-primary btn-sm" @click="openPolish('rewrite')">✏️ 局部改写</button>
-                    <button class="btn btn-text btn-sm" title="取消选择" @click="clearSel">✕</button>
-                  </div>
                   <div
-                    v-else-if="selectedInfo.status === 'awaiting_confirm' || (selectedInfo.status === 'confirmed' && expanded)"
+                    v-if="!selText && (selectedInfo.status === 'awaiting_confirm' || (selectedInfo.status === 'confirmed' && expanded))"
                     class="sel-tip"
                   >
-                    ✂ 选中正文里的任意一段，可以只讨论或局部改写这一段
+                    ✂ 选中正文里的任意一段，可以只讨论或局部改写；多处修改攒进「修改清单」一次应用
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && expanded" class="card-foot">
                     <button class="btn btn-text btn-sm" @click="expanded = false">收起 ↑</button>
@@ -1046,8 +1044,8 @@ watch(selected, () => {
           </router-link>
         </main>
 
-        <!-- 右栏 -->
-        <aside class="ws-right">
+        <!-- 右栏（打开局部打磨时让位给停靠面板） -->
+        <aside v-if="!polish.open" class="ws-right">
           <section class="side-block">
             <h3 class="side-title">本章信息</h3>
             <dl class="side-kv">
@@ -1119,6 +1117,27 @@ watch(selected, () => {
           </div>
           <router-link :to="ledgerLink" class="btn btn-ghost btn-sm mem-open">打开记忆库 →</router-link>
         </aside>
+
+        <PolishingPanel
+          v-if="polish.open && selectedInfo && selectedArtifact"
+          v-model:pending="pending"
+          class="ws-panel"
+          :project-id="projectId"
+          target="chapter"
+          :stage="selectedInfo.stage"
+          :chapter-no="chapterNo"
+          :stage-name="selectedInfo.name"
+          :selected-text="polish.text"
+          :base-rev="selectedArtifact.rev"
+          :initial-mode="polish.mode"
+          :selection-seq="polish.seq"
+          :discuss-model="discussModelLabel()"
+          :rewrite-model="rewriteModelLabel()"
+          @close="closePolish"
+          @adopted="onPolishAdopted"
+          @applied="onPolishApplied"
+          @refresh="onPolishRefresh"
+        />
       </div>
     </template>
 
@@ -1157,20 +1176,15 @@ watch(selected, () => {
       @close="ttsOn = false"
     />
 
-    <SelectionPolishDrawer
-      v-if="polish.open && selectedInfo && selectedArtifact"
-      :project-id="projectId"
-      target="chapter"
-      :stage="selectedInfo.stage"
-      :chapter-no="chapterNo"
-      :stage-name="selectedInfo.name"
-      :selected-text="polish.text"
-      :base-rev="selectedArtifact.rev"
-      :initial-mode="polish.mode"
-      :discuss-model="discussModelLabel()"
-      :rewrite-model="rewriteModelLabel()"
-      @close="polish.open = false"
-      @applied="onPolishApplied"
+    <SelectionToolbar
+      v-if="selText && selPos && selectedArtifact && selectedInfo && !editing && !isStreaming"
+      :text="selText"
+      :pos="selPos"
+      @press="beginToolbarPress"
+      @release="endToolbarPress"
+      @discuss="openPolishFromBar('discuss')"
+      @rewrite="openPolishFromBar('rewrite')"
+      @clear="clearSel"
     />
 
     <transition name="fade">
@@ -1422,7 +1436,7 @@ watch(selected, () => {
   }
 }
 
-/* 三栏 */
+/* 三栏（打开局部打磨面板时右侧栏让位给停靠面板） */
 .ws-body {
   width: min(1400px, 100%);
   margin: 0 auto;
@@ -1431,6 +1445,12 @@ watch(selected, () => {
   grid-template-columns: 208px minmax(0, 1fr) 300px;
   gap: 22px;
   align-items: start;
+}
+.ws-body.has-panel {
+  grid-template-columns: 208px minmax(0, 1fr) 388px;
+}
+.ws-panel {
+  min-width: 0;
 }
 .ws-left,
 .ws-right {
@@ -2045,6 +2065,9 @@ watch(selected, () => {
   .ws-right {
     display: none;
   }
+  .ws-body.has-panel {
+    grid-template-columns: 196px minmax(0, 1fr) 360px;
+  }
   .mem-mobile-link {
     display: block;
     text-align: center;
@@ -2057,8 +2080,14 @@ watch(selected, () => {
     color: var(--accent);
   }
 }
+@media (max-width: 1023px) {
+  .ws-body.has-panel {
+    grid-template-columns: 196px minmax(0, 1fr);
+  }
+}
 @media (max-width: 900px) {
-  .ws-body {
+  .ws-body,
+  .ws-body.has-panel {
     grid-template-columns: minmax(0, 1fr);
     padding: 16px 14px 64px;
   }

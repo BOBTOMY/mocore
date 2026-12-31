@@ -158,13 +158,17 @@ def _norm_space(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").replace("\r\n", "\n")).strip()
 
 
-def locate_selection(raw: str, selected: str) -> tuple[int, int] | None:
-    """在当前 Markdown 正文里定位选区，返回原文 ``[start, end)`` 下标；找不到返回 None。"""
+def locate_selection(raw: str, selected: str, start_at: int = 0) -> tuple[int, int] | None:
+    """在当前 Markdown 正文里定位选区，返回原文 ``[start, end)`` 下标；找不到返回 None。
+
+    ``start_at`` 用于多处修改：从指定原文下标之后开始找，让相同文字的两处选区分别落到各自的位置。
+    """
     sel = (selected or "").replace("\r\n", "\n").strip()
     if not sel or not raw:
         return None
+    start_at = max(0, int(start_at or 0))
     # 1) 原文精确匹配（选区直接来自 Markdown 或没跨格式标记）
-    pos = raw.find(sel)
+    pos = raw.find(sel, start_at)
     if pos != -1:
         return pos, pos + len(sel)
     plain, mapping = _plain_with_map(raw)
@@ -173,6 +177,8 @@ def locate_selection(raw: str, selected: str) -> tuple[int, int] | None:
         return None
     # 2) 渲染文本里空白归一后匹配（选区跨行 / 多空格）
     p = plain.find(norm_sel)
+    while p != -1 and mapping[p] < start_at:
+        p = plain.find(norm_sel, p + 1)
     if p != -1:
         return mapping[p], mapping[p + len(norm_sel) - 1] + 1
     # 3) 去掉全部空白再匹配（渲染表格 / 换行处选区带 \t 或多空格）
@@ -185,7 +191,10 @@ def locate_selection(raw: str, selected: str) -> tuple[int, int] | None:
         if ch != " ":
             c_chars.append(ch)
             c_map.append(k)
-    cp = "".join(c_chars).find(compact_sel)
+    compact_plain = "".join(c_chars)
+    cp = compact_plain.find(compact_sel)
+    while cp != -1 and mapping[c_map[cp]] < start_at:
+        cp = compact_plain.find(compact_sel, cp + 1)
     if cp == -1:
         return None
     start_p = c_map[cp]
@@ -407,34 +416,79 @@ def _clean_rewrite(text: str) -> str:
     return t.strip()
 
 
-def apply_rewrite(
+def _locate_free(raw: str, selected: str, occupied: list[tuple[int, int]]) -> tuple[int, int] | None:
+    """多点修改时定位一处不与已占用区间重叠的位置；相同文字的两处选区会依次落到不同出现位置。"""
+    cursor = 0
+    for _ in range(64):
+        loc = locate_selection(raw, selected, cursor)
+        if loc is None:
+            return None
+        s, e = _balance_markers(raw, *loc)
+        conflict: tuple[int, int] | None = None
+        for os_, oe in occupied:
+            if s < oe and os_ < e:
+                conflict = (os_, oe)
+                break
+        if conflict is None:
+            return s, e
+        cursor = max(e, conflict[1])
+    return None
+
+
+MAX_EDITS = 100
+
+
+def apply_edits(
     project_id: str,
     target: str,
     stage: str,
     chapter_no: int | None,
-    selected_text: str,
-    revised_text: str,
+    edits: list[dict[str, Any]],
     base_rev: int | None = None,
 ) -> dict[str, Any]:
-    """把改写后的片段替换回当前产物并落盘（复用 save_manual_edit：rev + 重过门控 + 版本号 +1）。"""
+    """把修改清单里的多处改写一次性替换回当前产物并落盘。
+
+    - 每条都按 ``selected_text`` 在当前版本原文上定位（相同文字的多处按出现顺序依次占用）；
+    - 任一条定位失败 / 内容相同 / 区间重叠 → 整批 422，不写盘，并指明是第几条；
+    - 全部通过后倒序替换，只调一次 ``save_manual_edit``：版本号只 +1、门控只重跑一次。
+    """
     art = _load_artifact(project_id, target, stage, chapter_no)
     if base_rev is not None and int(base_rev) != int(art.get("rev") or 0):
         raise PolishError(409, "产物已被更新，请刷新后再应用改写")
-    revised = _clean_rewrite(revised_text)
-    if not revised:
-        raise PolishError(422, "改写结果不能为空")
-    if len(revised) > 20000:
-        raise PolishError(422, "改写结果过长（超过 20000 字），请缩小选区或分段改写")
+    if not edits:
+        raise PolishError(422, "修改清单是空的，没有可应用的修改")
+    if len(edits) > MAX_EDITS:
+        raise PolishError(422, f"一次最多应用 {MAX_EDITS} 处修改，请分批应用")
 
-    sel = (selected_text or "").replace("\r\n", "\n").strip()
     raw = art.get("content") or ""
-    loc = locate_selection(raw, sel)
-    if loc is None:
-        raise PolishError(422, "没能在正文里定位到选中的片段（可能正文刚更新过或选区跨了特殊标记），请刷新后重新选择")
-    start, end = loc
-    start, end = _balance_markers(raw, start, end)
-    old = raw[start:end]
-    new_content = raw[:start] + revised + raw[end:]
+    occupied: list[tuple[int, int]] = []
+    resolved: list[dict[str, Any]] = []
+    for idx, item in enumerate(edits, 1):
+        sel = (item.get("selected_text") or "").replace("\r\n", "\n").strip()
+        revised = _clean_rewrite(item.get("revised_text") or "")
+        if not sel:
+            raise PolishError(422, f"第 {idx} 条修改缺少选中的原文")
+        if not revised:
+            raise PolishError(422, f"第 {idx} 条修改的改写结果不能为空")
+        if len(revised) > 20000:
+            raise PolishError(422, f"第 {idx} 条修改的改写结果过长（超过 20000 字），请缩小选区或分段改写")
+        loc = _locate_free(raw, sel, occupied)
+        if loc is None:
+            raise PolishError(
+                422,
+                f"第 {idx} 条修改没能在当前正文里定位到选中的片段（可能正文刚更新过，或与前一条修改重叠），请撤销这一条后重试",
+            )
+        start, end = loc
+        old = raw[start:end]
+        if old == revised:
+            raise PolishError(422, f"第 {idx} 条修改与原文相同，无需替换")
+        occupied.append((start, end))
+        resolved.append({"start": start, "end": end, "old": old, "new": revised})
+
+    new_content = raw
+    for r in sorted(resolved, key=lambda x: int(x["start"]), reverse=True):
+        s, e = int(r["start"]), int(r["end"])
+        new_content = new_content[:s] + str(r["new"]) + new_content[e:]
     if new_content == raw:
         raise PolishError(422, "改写结果与原文相同，无需替换")
 
@@ -445,7 +499,27 @@ def apply_rewrite(
             updated = chapters_svc.save_manual_edit(project_id, int(chapter_no or 0), stage, new_content, base_rev)
     except (PipelineError, ChapterError, ProjectError) as exc:
         raise _wrap(exc) from exc
-    return {"artifact": updated, "replaced": {"start": start, "end": end, "old": old, "new": revised}}
+    return {"artifact": updated, "applied": len(resolved), "replaced": resolved}
+
+
+def apply_rewrite(
+    project_id: str,
+    target: str,
+    stage: str,
+    chapter_no: int | None,
+    selected_text: str,
+    revised_text: str,
+    base_rev: int | None = None,
+) -> dict[str, Any]:
+    """单条改写回写（兼容旧调用）：等价于只有一条的修改清单。"""
+    return apply_edits(
+        project_id,
+        target,
+        stage,
+        chapter_no,
+        [{"selected_text": selected_text, "revised_text": revised_text}],
+        base_rev,
+    )
 
 
 # ------------------------------------------------------------------ 流式调用
