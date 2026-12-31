@@ -4,7 +4,8 @@
 - 章节索引：``.mocore/chapters.json``（确认「章目录」时从 ``stages/05-plan-chapters.md`` 解析生成）
 - 章节目录：``chapters/0037-灶火/{frame.md, draft.md, review.md, final.md, meta.yaml}``
 - 章节状态：``.mocore/pipeline.json`` 的 ``chapters`` 字段（按章号分组，四个环节各自的状态）
-- 门控：G03 初稿前置硬门、G04 框架错章、G05 空壳框架、G06 薄章、G09 钩子重复（软）、G08 熔断、G11 字数达标
+- 门控：G03 初稿前置硬门、G04 框架错章、G05 空壳框架、G06 薄章、G07 结构废片（程序规则 + 轻量模型判定）、
+  G09 钩子重复（软）、G10 人名一致（软）、G08 熔断、G11 字数达标
 """
 from __future__ import annotations
 
@@ -394,6 +395,270 @@ def _check_g09(items: list[dict[str, Any]], no: int) -> dict[str, Any] | None:
     return None
 
 
+# ---- G07 结构废片（程序规则 + 轻量模型判定） ----
+
+_G07_TALK_PATTERNS: list[re.Pattern[str]] = [
+    re.compile(r"作为(?:一名|一个)?(?:AI|Ai|ai|人工智能|语言模型|写作助手|助手)"),
+    re.compile(r"^\s*(?:好的|好)[，,]\s*(?:以下|下面|这是|我来|我这就|我将)", re.M),
+    re.compile(r"^\s*(?:以下是|下面是为您|以下为)[^\n]{0,12}(?:正文|初稿|章节|内容|版本|改写|重写)", re.M),
+    re.compile(r"^\s*(?:写作思路|本章小结|本章总结|创作思路|修改说明|改写说明)[：:\s]", re.M),
+    re.compile(r"(?:希望|愿)(?:这章|本章|这份|以上|这个)[^\n]{0,16}(?:满意|有帮助|喜欢|符合)"),
+    re.compile(r"如需(?:调整|修改|继续|进一步)"),
+    re.compile(r"[（(]\s*(?:本章|全章|以上)?(?:约|共)?\s*\d{3,5}\s*字\s*[）)]"),
+]
+_G07_OUTLINE_LINE_RE = re.compile(
+    r"^\s*(?:#{2,6}\s|[-*•]\s|\d+[.、)]\s*|第[一二三四五六七八九十\d]+[拍幕场节][：:、]?|场景[一二三四五六七八九十\d]+[：:]|节拍[一二三四五六七八九十\d]*[：:])"
+)
+_G07_TERMINAL = "。！？…—”』」）)!?.~～"
+G07_JUDGE_MAX_CHARS = 6000
+G07_JUDGE_MAX_TOKENS = 300
+
+
+def _g07_paragraphs(content: str) -> list[str]:
+    """正文段落行：去掉空行与章标题（H1 行），保留 ## 及以下小节行（提纲式判定要用）。"""
+    paras: list[str] = []
+    for raw in (content or "").splitlines():
+        ln = raw.strip()
+        if not ln or ln.startswith("# "):
+            continue
+        paras.append(ln)
+    return paras
+
+
+def _check_g07(content: str) -> dict[str, Any] | None:
+    """G07 结构废片（程序规则）：流程话术 / 提纲式 / 无成段场景 / 残句断尾 → 拦截；没有命中返回 None。"""
+    paras = _g07_paragraphs(content)
+    if not paras:
+        return None
+    reasons: list[str] = []
+
+    for pat in _G07_TALK_PATTERNS:
+        m = pat.search(content or "")
+        if m:
+            snippet = m.group(0).strip().replace("\n", " ")[:24]
+            reasons.append(f"含流程话术「{snippet}」")
+            break
+
+    outline = sum(1 for p in paras if _G07_OUTLINE_LINE_RE.match(p))
+    if outline >= 4 and outline / len(paras) >= 0.3:
+        reasons.append(f"提纲式行占 {outline}/{len(paras)}（像大纲不像正文）")
+
+    longest = max(len(p) for p in paras)
+    lens = sorted(len(p) for p in paras)
+    median = lens[len(lens) // 2]
+    if longest < 80 and (median <= 28 or len(paras) >= 10):
+        reasons.append(f"无成段场景（最长段落仅 {longest} 字，中位 {median} 字）")
+
+    fragments = [p for p in paras if len(p) >= 10 and p[-1] not in _G07_TERMINAL]
+    if len(fragments) >= 4 and len(fragments) / len(paras) >= 0.35:
+        reasons.append(f"残句断尾段落 {len(fragments)}/{len(paras)}")
+
+    if not reasons:
+        return None
+    return {
+        "id": "G07",
+        "name": "结构废片",
+        "ok": False,
+        "missing": reasons,
+        "message": f"G07 结构废片：{'；'.join(reasons)}。已退回，请重新生成整章或提修改意见重写。",
+    }
+
+
+def _g07_suspicion(content: str) -> list[str]:
+    """G07 轻量模型判定前的「疑似信号」：程序规则没有硬命中，但正文偏碎 / 短段偏多 / 成段偏弱。"""
+    paras = _g07_paragraphs(content)
+    if len(paras) < 6:
+        return []
+    cues: list[str] = []
+    short = sum(1 for p in paras if len(p) < 22)
+    if short / len(paras) >= 0.5:
+        cues.append(f"短段偏多（{short}/{len(paras)} 段不足 22 字）")
+    ending = sum(1 for p in paras if p[-1] in _G07_TERMINAL)
+    if ending / len(paras) < 0.6 and short / len(paras) >= 0.3:
+        cues.append(f"句末标点收尾的段落只占 {ending}/{len(paras)}")
+    longest = max(len(p) for p in paras)
+    if 80 <= longest < 120:
+        cues.append(f"最长段落只有 {longest} 字，成段场景偏弱")
+    outline = sum(1 for p in paras if _G07_OUTLINE_LINE_RE.match(p))
+    if outline >= 2 and outline / len(paras) >= 0.15:
+        cues.append(f"疑似提纲行 {outline}/{len(paras)}")
+    return cues
+
+
+def _parse_judge_json(text: str) -> dict[str, Any] | None:
+    raw = (text or "").strip()
+    m = re.search(r"```(?:json)?\s*(.*?)```", raw, re.S)
+    if m:
+        raw = m.group(1).strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def _g07_model_judge(project_id: str, no: int, genre_line: str, content: str, cues: list[str]) -> dict[str, Any] | None:
+    """G07 轻量模型判定：用「审查」任务路由的模型（温度 0）判定是否结构废片。
+
+    返回 None 表示「判定通过」或「判定器不可用」（不因判定器故障卡作者）；返回 gate 表示判定为结构废片。
+    """
+    try:
+        provider, model_id, model_meta = model_store.resolve_task_route("review")
+    except ModelConfigError:
+        return None
+    rules_text, _ = load_rules("g07_judge", genre_line)
+    system = rules_text or "你是墨核 MoCore 的轻量结构判定器：只判断给定章节正文是不是结构废片，只输出 JSON。"
+    body = content if len(content) <= G07_JUDGE_MAX_CHARS else content[:G07_JUDGE_MAX_CHARS] + "\n……（截断）"
+    user = "\n".join(
+        [
+            f"程序规则的疑点：{'；'.join(cues)}",
+            "",
+            "## 待判定正文",
+            body,
+            "",
+            '请只输出一个 JSON 对象：{"pass": true 或 false, "reasons": ["判定为废片的原因；pass 为 true 时给空数组"]}。',
+        ]
+    )
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    buf: list[str] = []
+    usage: dict[str, Any] = {}
+    started = time.monotonic()
+    finish_reason = "stop"
+    try:
+        async for ev in llm.stream_chat(provider, model_meta, messages, temperature=0.0, max_tokens=G07_JUDGE_MAX_TOKENS):
+            if ev.get("type") == "delta":
+                buf.append(ev.get("text") or "")
+            elif ev.get("type") == "done":
+                finish_reason = ev.get("finish_reason") or "stop"
+                usage = ev.get("usage") or {}
+    except Exception:  # noqa: BLE001 — 判定器失败不拦作者
+        return None
+    _record_usage(
+        project_id,
+        {"stage": "g07_judge", "no": no, "action": "judge", "provider": provider, "model_id": model_id},
+        usage,
+        int((time.monotonic() - started) * 1000),
+        finish_reason,
+        0,
+    )
+    data = _parse_judge_json("".join(buf))
+    if not data or data.get("pass") is not False:
+        return None
+    reasons = [str(x).strip()[:60] for x in (data.get("reasons") or []) if str(x).strip()][:4]
+    reasons = reasons or ["模型判定正文像提纲 / 流程话术 / 缺少成段场景"]
+    return {
+        "id": "G07",
+        "name": "结构废片",
+        "ok": False,
+        "missing": reasons,
+        "message": f"G07 结构废片（轻量模型判定）：{'；'.join(reasons)}。已退回，请重新生成整章或提修改意见重写。",
+    }
+
+
+# ---- G10 人名一致（软提示，不硬拦） ----
+
+_G10_ROLE_WORDS = frozenset(
+    "管事 执事 长老 弟子 师兄 师姐 师弟 师妹 掌柜 大人 公子 小姐 夫人 老爷 先生 姑娘 少年 少女 男人 女人 老人 青年 小二 侍卫 护卫 丫鬟 小厮 "
+    "宗主 掌门 师父 师傅 师叔 师伯 堂主 楼主 帮主 城主 皇帝 皇后 王爷 世子 郡主 大夫 郎中 伙计 掌事 婆子 嬷嬷 大叔 大婶 汉子 妇人 女子 男子 "
+    "孩子 众人 有人 那人 这人 别人 自己 他们 她们 我们 你们 大家 两人 三人 几人 一人 旁人 来人 对方 老者 中年人 年轻人 黑衣人 白衣人 少年人".split()
+)
+_G10_ROLE_SUFFIX = ("管事", "执事", "长老", "弟子", "师兄", "师姐", "师弟", "师妹", "掌柜", "大人", "公子", "小姐", "夫人", "老爷", "先生", "姑娘")
+_G10_BAD_START = set("冷低沉轻微高大缓猛忽突立赶连再又也都便就才只却更最太不没别被把给向从跟与和或而及等之其此该每各某")
+_G10_BAD_END = set("声道笑问答看望听想走去来起下上里中外前后时刻然地得着过了的住开出进回")
+_G10_ANYWHERE_STOP = set("的了着过们这那哪什么怎为何因所但然于是就还只却也都便才又再很更最太不没未别被把给向从")
+_G10_CUE = r"(?:说|道|问|答|笑道|冷笑|喝道|沉声道|低声道|开口|应道|回道|叫道|喊道|皱眉|抬头|低头|抬眼|抬起眼|点头|摇头|看向|望着|转身|起身|抬手|伸手|盯着|瞥了|叹道|哼道)"
+_G10_CAND_RE = re.compile(r"(?:^|[^\u4e00-\u9fff])([\u4e00-\u9fff]{2,3})(?=" + _G10_CUE + ")")
+_G10_ANCHOR_NAME_RE = re.compile(r"^\s*[-*]?\s*\*{0,2}([\u4e00-\u9fff]{2,3})\*{0,2}\s*[，,：:]", re.M)
+
+
+def _g10_is_name_like(cand: str) -> bool:
+    if len(cand) < 2 or cand in _G10_ROLE_WORDS or cand.endswith(_G10_ROLE_SUFFIX):
+        return False
+    if cand[0] in _G10_BAD_START or cand[-1] in _G10_BAD_END:
+        return False
+    if any(ch in _G10_ANYWHERE_STOP for ch in cand):
+        return False
+    return True
+
+
+def _g10_registry(project_id: str) -> tuple[set[str], list[dict[str, Any]]]:
+    """已登记人名：人物基准（anchors/characters.md）里逐行开头的姓名 + 已确认且未被取代的账本人物（姓名与别名）。"""
+    allowed: set[str] = set()
+    chars = ledger_svc.confirmed_characters(project_id)
+    for c in chars:
+        name = str(c.get("name") or "").strip()
+        if name:
+            allowed.add(name)
+        for a in c.get("aliases") or []:
+            a = str(a).strip()
+            if a:
+                allowed.add(a)
+    for m in _G10_ANCHOR_NAME_RE.finditer(_anchor_text(project_id, "characters")):
+        name = m.group(1)
+        if _g10_is_name_like(name):
+            allowed.add(name)
+    return allowed, chars
+
+
+def _check_g10(project_id: str, no: int, content: str) -> dict[str, Any] | None:
+    """G10 人名一致（软提示）：正文出现疑似未登记人名，或已登记为死亡 / 失踪的人物在本章再次出场。"""
+    allowed, chars = _g10_registry(project_id)
+    text = content or ""
+    findings: list[str] = []
+
+    for c in chars:
+        status = c.get("status")
+        if status not in ("dead", "missing"):
+            continue
+        name = str(c.get("name") or "").strip()
+        if not name:
+            continue
+        try:
+            src_no = int(c.get("source_chapter")) if c.get("source_chapter") is not None else 0
+        except (TypeError, ValueError):
+            src_no = 0
+        hits = text.count(name)
+        if 0 < src_no < no and hits >= 1:
+            label = "已身亡" if status == "dead" else "失踪"
+            findings.append(f"「{name}」已登记为{label}（第 {src_no} 章），本章正文仍出现 {hits} 次")
+
+    counts: dict[str, int] = {}
+    for m in _G10_CAND_RE.finditer(text):
+        cand = m.group(1)
+        if cand in allowed or not _g10_is_name_like(cand):
+            continue
+        if any(a and (a in cand or cand in a) for a in allowed):
+            continue
+        counts[cand] = counts.get(cand, 0) + 1
+    unknown = sorted([(c, n) for c, n in counts.items() if n >= 2], key=lambda x: (-x[1], x[0]))
+    for cand, n in unknown[:5]:
+        findings.append(f"未登记人名「{cand}」出现 {n} 次（人物基准与已确认人物里都没有）")
+
+    if not findings:
+        return None
+    return {
+        "id": "G10",
+        "name": "人名一致",
+        "ok": False,
+        "soft": True,
+        "missing": findings,
+        "message": "G10 人名一致：" + "；".join(findings) + "。这是软提示，不拦确认：确认前请检查是否写错人名；如果确实是新人物，定稿归纳后可到记忆库确认，或现在到记忆库手动登记。",
+    }
+
+
+def _with_notices(notices: list[dict[str, Any]], passed: dict[str, Any] | None) -> dict[str, Any] | None:
+    """把软提示（G09 / G10）挂到主 gate 上：有软提示时 gate 取第一条软提示（保持「gate 为软拦截记录」的既有语义），
+    gate["notices"] 列出全部软提示；没有软提示时返回主 gate（通过记录或 None）。"""
+    if not notices:
+        return passed
+    gate = dict(notices[0])
+    gate["notices"] = notices
+    return gate
+
+
 def _check_g11(content: str, draft_content: str) -> dict[str, Any]:
     wc = _word_count(content)
     draft_wc = _word_count(draft_content)
@@ -420,14 +685,26 @@ def _check_gate(
     if stage == "chapter_frame":
         return _check_frame_gate(content, no)
     if stage == "draft":
+        # G07 先于 G06：提纲 / 流程话术这类「结构废片」哪怕字数也不够，先按 G07 退回重出整章
+        g07 = _check_g07(content)
+        if g07:
+            return g07
         g06 = _check_g06(content, genre_line)
         if g06 and not g06.get("ok"):
             return g06
-        return _check_g09(items, no) or g06
+        notices = [n for n in (_check_g09(items, no), _check_g10(project_id, no, content)) if n]
+        return _with_notices(notices, g06)
     if stage == "finalize":
         draft_raw = _read_artifact_raw(project_id, item, "draft")
         draft_content = draft_raw["content"] if draft_raw else ""
-        return _check_g11(content, draft_content)
+        g11 = _check_g11(content, draft_content)
+        if not g11.get("ok"):
+            return g11
+        g07 = _check_g07(content)
+        if g07:
+            return g07
+        notices = [n for n in (_check_g10(project_id, no, content),) if n]
+        return _with_notices(notices, g11)
     return None
 
 
@@ -528,6 +805,33 @@ def get_chapter_detail(project_id: str, no: int) -> dict[str, Any]:
         "prev": {"no": prev_item["no"], "title": prev_item.get("title") or ""} if prev_item else None,
         "next": {"no": next_item["no"], "title": next_item.get("title") or ""} if next_item else None,
     }
+
+
+def finalized_chapters(project_id: str) -> list[dict[str, Any]]:
+    """已定稿（finalize 已确认）的章节，按章号排序：[{no, title, volume, content, word_count}]。供 TXT / Markdown 导出。"""
+    try:
+        projects_svc.load_project(project_id)
+    except _ProjectError as exc:
+        raise _wrap(exc) from exc
+    state = _load_state(project_id)
+    out: list[dict[str, Any]] = []
+    for it in sorted(get_index(project_id), key=lambda x: int(x["no"])):
+        cs = state.get("chapters", {}).get(str(it["no"]), {})
+        if (cs.get("finalize") or {}).get("status") != "confirmed":
+            continue
+        raw = _read_artifact_raw(project_id, it, "finalize")
+        if not raw or not raw["content"].strip():
+            continue
+        out.append(
+            {
+                "no": int(it["no"]),
+                "title": it.get("title") or "",
+                "volume": it.get("volume") or 1,
+                "content": raw["content"],
+                "word_count": _word_count(raw["content"]),
+            }
+        )
+    return out
 
 
 def list_chapters(project_id: str) -> dict[str, Any]:
@@ -869,6 +1173,13 @@ async def run_generation(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
             raise llm.LLMError("模型没有返回任何正文，请重试或换一个模型", code="EMPTY_OUTPUT")
 
         gate = _check_gate(project_id, item, stage, content, prep["genre_line"], prep["items"])
+        # G07 轻量模型判定：程序规则通过但存在疑似信号时，用「审查」路由的模型（温度 0）再判一次；判定器失败不拦作者
+        if stage == "draft" and not _is_failing(gate):
+            cues = _g07_suspicion(content)
+            if cues:
+                judged = await _g07_model_judge(project_id, no, prep["genre_line"], content, cues)
+                if judged is not None:
+                    gate = judged
         status = "awaiting_confirm"
         gauge: dict[str, Any] | None = None
         if _is_failing(gate):

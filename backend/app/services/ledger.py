@@ -544,6 +544,15 @@ def _fmt_character(c: dict[str, Any]) -> str:
     return f"- {head}：" + "；".join(bits) if bits else f"- {head}"
 
 
+def confirmed_characters(project_id: str) -> list[dict[str, Any]]:
+    """已确认且未被取代的人物条目（供 G10 人名一致门控做「已登记人物」基准）。"""
+    try:
+        items = _load(project_id, "characters")
+    except Exception:  # noqa: BLE001
+        return []
+    return [_view(it) for it in items if _is_effective(it)]
+
+
 def context_block(project_id: str, no: int) -> tuple[str, dict[str, int]]:
     """组装「记忆库（已确认）」上下文块；没有可注入条目时返回 ("", 全 0)。"""
     counts = {kind: 0 for kind in KINDS}

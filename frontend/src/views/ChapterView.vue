@@ -9,6 +9,7 @@ import {
   type ChapterLedger,
   type ChapterStageInfo,
   type ChaptersList,
+  type GateInfo,
   type ConfirmChapterResult,
   type LedgerEntry,
   type LedgerExtractResult,
@@ -21,6 +22,7 @@ import {
   type RoutesConfig,
 } from '../api'
 import { CONFIRM_LABEL, LEDGER_KINDS, LEDGER_LABEL, ledgerSummaryLine, ledgerTitle } from '../ledger'
+import { downloadFrom } from '../download'
 import { countChars, fmtDateTime, lineMetaOf } from '../meta'
 import MdView from '../components/MdView.vue'
 
@@ -48,6 +50,7 @@ const expanded = ref(false)
 const toast = ref('')
 const toastBad = ref(false)
 const confirming = ref(false)
+const exporting = ref(false)
 
 const generatingStage = ref<string | null>(null)
 const streamText = ref('')
@@ -375,6 +378,29 @@ async function confirmStage(stage: string) {
   }
 }
 
+function softNotices(info: ChapterStageInfo): GateInfo[] {
+  const g = info.gate
+  if (!g) return []
+  const list: GateInfo[] = g.notices && g.notices.length ? g.notices : g.soft && !g.ok ? [g] : []
+  return list.filter((n) => n && n.ok === false)
+}
+
+async function exportChapter(fmt: 'txt' | 'md') {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const name = await downloadFrom(
+      `/api/projects/${projectId.value}/export/chapters/${chapterNo.value}?format=${fmt}`,
+      `第${chapterNo.value}章.${fmt}`,
+    )
+    flash(`已导出 ${name}`)
+  } catch (e) {
+    flash((e as Error).message, true)
+  } finally {
+    exporting.value = false
+  }
+}
+
 function focusComposer() {
   composerEl.value?.focus()
 }
@@ -505,6 +531,14 @@ watch(
         <span class="tag" :class="lineMeta.cls">{{ lineMeta.name }}</span>
       </template>
       <div class="spacer"></div>
+      <button
+        class="btn btn-ghost btn-sm"
+        :disabled="!finalizeConfirmed || exporting"
+        :title="finalizeConfirmed ? '导出本章定稿（TXT 投稿格式）' : '定稿确认后可导出'"
+        @click="exportChapter('txt')"
+      >
+        {{ exporting ? '导出中…' : '导出本章 TXT' }}
+      </button>
       <div class="chapter-nav">
         <button class="btn btn-ghost btn-sm" :disabled="!detail?.prev || !!generatingStage" @click="detail?.prev && selectChapter(detail.prev.no)">
           ‹ 上一章
@@ -659,15 +693,21 @@ watch(
                 </div>
               </div>
 
-              <!-- 软拦截（G09） -->
-              <div v-else-if="selectedInfo.status === 'awaiting_confirm' && selectedInfo.gate && selectedInfo.gate.soft && !selectedInfo.gate.ok" class="gate-alert soft">
-                <div class="ga-title">⚠ {{ selectedInfo.gate.id }} {{ selectedInfo.gate.name }}（软提示，不拦确认）</div>
-                <div class="ga-body">{{ selectedInfo.gate.message }}</div>
-                <div class="ga-actions">
-                  <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage" @click="focusComposer">写修改意见换个钩子</button>
-                  <span class="ga-tip">也可以直接确认；只要你自己觉得章末钩子没重复就行</span>
+              <!-- 软拦截（G09 钩子重复 / G10 人名一致，可同时出现多条） -->
+              <template v-else-if="selectedInfo.status === 'awaiting_confirm' && softNotices(selectedInfo).length">
+                <div v-for="n in softNotices(selectedInfo)" :key="n.id" class="gate-alert soft">
+                  <div class="ga-title">⚠ {{ n.id }} {{ n.name }}（软提示，不拦确认）</div>
+                  <div class="ga-body">{{ n.message }}</div>
+                  <div class="ga-actions">
+                    <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage" @click="focusComposer">
+                      {{ n.id === 'G10' ? '写修改意见改正人名' : '写修改意见换个钩子' }}
+                    </button>
+                    <span class="ga-tip">
+                      {{ n.id === 'G10' ? '也可以直接确认；确认前可到记忆库核对人物，或手动登记新人物' : '也可以直接确认；只要你自己觉得章末钩子没重复就行' }}
+                    </span>
+                  </div>
                 </div>
-              </div>
+              </template>
 
               <section
                 class="stage-card"
@@ -727,6 +767,10 @@ watch(
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && expanded" class="card-foot">
                     <button class="btn btn-text btn-sm" @click="expanded = false">收起 ↑</button>
+                    <template v-if="selectedInfo.stage === 'finalize'">
+                      <button class="btn btn-ghost btn-sm" :disabled="exporting" @click="exportChapter('txt')">导出本章 TXT</button>
+                      <button class="btn btn-ghost btn-sm" :disabled="exporting" @click="exportChapter('md')">导出本章 MD</button>
+                    </template>
                   </div>
 
                   <div v-if="selectedInfo.status === 'awaiting_confirm'" class="card-foot">

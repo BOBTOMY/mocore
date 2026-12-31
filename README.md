@@ -6,7 +6,7 @@
 书稿以纯文本（Markdown + YAML + JSONL）存在你自己的目录里，手机、平板、电脑浏览器打开的都是同一份；
 模型 API 完全自选（OpenAI 兼容 / Anthropic / Ollama 本地），不绑定任何云服务。
 
-> 当前状态：**M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节 + M4 四本账（记忆库）已完成**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）、章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G06 / G08 / G09 / G11、四类锚点锁定，以及四本账（人物 / 事实 / 伏笔 / 摘要）的定稿归纳、待确认 / 确认 / 驳回、注入后续章节上下文与记忆库页面。G07 / G10、TXT 导出、快照与一键推进按路线图推进。
+> 当前状态：**MVP（v0.1）已齐：M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节 + M4 四本账（记忆库）+ M5 门控收尾与导出**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）、章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G11 全部落地（含 G07 结构废片、G10 人名一致软提示）、四类锚点锁定、四本账（人物 / 事实 / 伏笔 / 摘要）的定稿归纳 → 待确认 → 确认 / 驳回 → 注入后续章节上下文与记忆库页面，以及全书 / 单章 TXT、单章 Markdown 导出。一键推进、快照备份、规则包可编辑、TXT 导入与 PWA 按 v1.0 路线图推进。
 
 ## 能做什么
 
@@ -97,6 +97,18 @@
 | 记忆库页面 | `/projects/:id/ledger`：四个账本页签（总数 + 待确认圆点）、关键词搜索（人名 / 关键词 / 章号，防抖）、确认态筛选（全部 / 待确认 / 已确认 / 已驳回）、顶部显示「待确认 N」与归纳所用「章节摘要」模型、条目卡按账本类型展示字段与来源（第 N 章归纳 / 手动录入 · 时间 · 已被取代）、操作确认生效 / 驳回 / 重新确认 / 编辑 / 删除，窄屏自适应 |
 | 章节与工作台接入 | 章节工作区右栏显示待确认数、四本账计数、归纳入口（定稿未确认时提示、未归纳时按钮、已归纳显示待确认数 + 重新归纳）、本章条目列表与确认 / 驳回 / 重新确认、底部「打开记忆库 →」；工作台右栏显示全书四本账计数与待确认数 + 入口 |
 
+### M5 MVP 收尾：G07 结构废片 / G10 人名一致 / TXT 导出
+
+| 模块 | 说明 |
+|---|---|
+| G07 结构废片（程序规则） | 初稿 / 定稿都跑：① 流程话术（「以下是本章正文」「写作思路」「本章小结」「作为 AI」「如需调整」「（约 2000 字）」等）；② 提纲式（正文里 `##` / 列表 / 「第 N 拍」「场景一」类行 ≥ 4 且占比 ≥ 30%）；③ 无成段场景（最长段落 < 80 字且段落中位数 ≤ 28 字或段落 ≥ 10）；④ 残句（≥ 10 字却无句末标点的段落 ≥ 4 且占比 ≥ 35%）→ 任一项命中即拦截（可计入 G08 熔断），提示重出整章；初稿里 G07 先于 G06 判定（提纲 / 流程话术先按结构废片退回） |
+| G07 轻量模型判定 | 程序规则通过但有「疑似信号」（短段偏多 / 句末标点收尾率低 / 最长段 80–120 字 / 疑似提纲行）时，用「审查」任务的模型（温度 0，`max_tokens 300`）按新增规则包 `g07_judge_common.md`（累计 36 份）判一次，输出 `{"pass": bool, "reasons": [...]}`；判 `false` → G07 拦截（消息标「轻量模型判定」）；判定器报错 / 解析失败 / 路由未配置一律放行，不因判定器故障卡作者；`usage.jsonl` 记 `stage: g07_judge`。正常正文不触发判定调用 |
+| G10 人名一致（软提示） | 初稿 / 定稿检查两类问题：① 疑似未登记人名——带说话 / 动作提示（说 / 道 / 冷笑 / 皱眉 / 低头…）的 2–3 字人名出现 ≥ 2 次，且不在「已登记人名」里（人物基准 `anchors/characters.md` 的姓名 + 已确认且未被取代的账本人物姓名与别名），自动排除身份称呼（管事 / 执事 / 长老 / 弟子…）与副词、常用词；② 已登记为死亡 / 失踪的人物（账本 `status`）在更后面的章节正文里再次出现 → 提示。不硬拦：状态仍是「待确认」，章节页黄色软提示条列出全部提示（`gate.notices`），可直接确认 |
+| 软提示共存 | 同一环节可同时给出 G09（钩子重复）与 G10（人名一致）：`gate` 取第一条软提示（保持既有语义），`gate.notices` 列出全部；章节页逐条渲染黄色软提示条（「写修改意见改正人名」/「写修改意见换个钩子」+ 直接确认说明） |
+| 全书 TXT 导出 | `GET /api/projects/{id}/export/txt`：只导出已定稿（`finalize` 已确认）的章节，按章号排序；格式为 `《书名》` + `全书 N 章 · 共 M 字` + 每章 `第 N 章 标题` 单独成行、正文去掉 Markdown 一级标题行；响应带 `Content-Disposition: attachment`（RFC 5987 中文文件名），同时在 `<书稿目录>/prj_xxxxxx/exports/` 留一份 `<书名>-全书.txt` 副本；没有定稿章节时 409 |
+| 单章导出 | `GET /api/projects/{id}/export/chapters/{no}?format=txt|md`：`txt` 为投稿格式（`第 N 章 标题` + 正文），`md` 为定稿原文（Markdown，带 `# 第 N 章 标题`）；同样在 `exports/` 留副本（`第0001章-标题.txt / .md`）；未定稿 409、不在章目录 404、格式不支持 422 |
+| 前端导出入口 | 工作台顶栏「导出全书 TXT」（有定稿章节才可点，成功后 toast 提示文件名）；章节页顶栏「导出本章 TXT」（定稿后才可点），定稿产物卡展开后另有「导出本章 TXT / 导出本章 MD」；下载走 `fetch` + Blob（`src/download.ts`，按 `filename*` 保存中文文件名，失败 toast 显示后端原因） |
+
 接口（均在 `/api` 下，交互文档：`http://localhost:8787/api/docs`）：
 
 - 基础：`GET /api/health` · `GET /api/setup/status` · `GET /api/meta`
@@ -107,6 +119,7 @@
 - 流水线：`GET /api/projects/{id}/pipeline` · `GET/PUT /api/projects/{id}/stages/{stage}` · `POST /api/projects/{id}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/stages/{stage}/confirm`（`stage` 支持 `idea`、`concept`、`character_seed`、`plan_volumes`、`plan_chapters`）
 - 章节：`GET /api/projects/{id}/chapters`（章目录 + 每章四环节状态 / 是否定稿）· `GET /api/projects/{id}/chapters/{no}`（单章详情 + 邻章）· `GET/PUT /api/projects/{id}/chapters/{no}/stages/{stage}` · `POST /api/projects/{id}/chapters/{no}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/chapters/{no}/stages/{stage}/confirm`（`stage` 支持 `chapter_frame`、`draft`、`review`、`finalize`）
 - 四本账（记忆库）：`GET /api/projects/{id}/ledger`（四类计数与待确认总数）· `GET /api/projects/{id}/ledger/{kind}`（`kind` 支持 `characters`、`facts`、`foreshadows`、`summaries`；`?confirm=&q=&chapter=` 过滤，返回条目与计数）· `POST /api/projects/{id}/ledger/{kind}`（手动新增）· `PATCH/DELETE /api/projects/{id}/ledger/{kind}/{item_id}` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/confirm` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/reject` · `GET /api/projects/{id}/chapters/{no}/ledger`（本章条目与计数）· `POST /api/projects/{id}/chapters/{no}/ledger/extract`（从本章定稿归纳账本）
+- 导出：`GET /api/projects/{id}/export/txt`（全书 TXT 下载）· `GET /api/projects/{id}/export/chapters/{no}?format=txt|md`（单章 TXT / Markdown 下载）
 
 ## 快速开始（Docker / NAS）
 
@@ -154,19 +167,19 @@ npm run dev          # http://localhost:5173
 │   │   ├── main.py         # 入口：/api 路由、静态托管、SPA 回退
 │   │   ├── core/           # config.py（数据目录/书稿目录）、security.py（哈希/会话）、crypto.py（Key 加解密）
 │   │   ├── db.py / deps.py # SQLite（users、sessions）与鉴权依赖
-│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / ledger / meta
-│   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / chapter_frame_* / draft_* / review_* / finalize_common / summary_common / style_card（35 份）
-│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters / ledger
-│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）、test_m4.py（四本账归纳 / 确认驳回 / 取代 / 上下文注入）
+│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / ledger / export / meta
+│   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / chapter_frame_* / draft_* / review_* / finalize_common / summary_common / g07_judge_common / style_card（36 份）
+│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters / ledger / export
+│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）、test_m4.py（四本账归纳 / 确认驳回 / 取代 / 上下文注入）、test_m5.py（G07 结构废片 / G10 人名一致 / TXT·MD 导出）
 ├── frontend/               # Vue 3 + TS + Vite + Pinia
 │   └── src/
-│       ├── api.ts / router.ts / meta.ts / ledger.ts / stores/auth.ts
+│       ├── api.ts / router.ts / meta.ts / ledger.ts / download.ts / stores/auth.ts
 │       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ChapterView / LedgerView / ModelsView
 │       └── components/     # NewProjectModal / StorageModal / ProviderModal / MdView
 └── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
 ```
 
-四本账（记忆库）已开放；G07 结构废片 / G10 人名一致门控、TXT 导出、快照备份与一键推进按路线图推进。
+MVP（v0.1）功能已齐：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出。后续按 v1.0：一键推进、快照备份、规则包可编辑、TXT 导入、PWA。
 
 ## 路线图
 
@@ -177,7 +190,7 @@ npm run dev          # http://localhost:5173
 | M2 开书五环节 ✅ | 从一句话脑洞到章目录 | 人物种子、分卷架构、章目录、G02 门控、四类锚点全部锁定、手动编辑产物、工作台通用化 | 已完成 |
 | M3 章节四环节 ✅ | 走通一章从框架到定稿 | 章框架、初稿、审查、定稿、章节工作区、章节索引与目录、G03–G06 / G08 / G09 / G11、13 份章节规则包 | 已完成 |
 | M4 四本账（记忆库） ✅ | 定稿回写、确认后注入后续章节 | 人物 / 事实 / 伏笔 / 摘要四个 JSONL 账本、定稿后归纳（`summary` 任务 + `summary_common.md`）、待确认 / 确认 / 驳回 / 手动新增 / 编辑 / 删除、同名取代、上下文注入块与 `meta.ledger`、记忆库页 `/projects/:id/ledger`、章节右栏与工作台右栏接入 | 已完成 |
-| MVP（v0.1） | 走通一书第一章 | G07 / G10 门控、TXT 导出 | 2 周 |
+| M5 门控收尾与导出 ✅ | MVP（v0.1）收尾 | G07 结构废片（程序规则 + 轻量模型判定 + G08 熔断）、G10 人名一致软提示（多软提示共存）、全书 TXT / 单章 TXT·Markdown 导出与 `exports/` 副本、工作台与章节页导出入口、36 份规则包 | 已完成 |
 | v1.0 | 完整闭环 | 一键推进、快照备份、规则包可编辑、TXT 导入、PWA | +3 周 |
 | v1.1 | 打磨 | PWA、暗色、用量统计、路由回退、Git 快照 | +2 周 |
 | v2.0 | 进阶 | 多用户 / 权限、多库、关系图谱、向量检索、拆书对标 | 后续 |

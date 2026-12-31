@@ -138,6 +138,10 @@ export interface GateInfo {
   ok: boolean
   missing: string[]
   message: string
+  soft?: boolean
+  fail_count?: number
+  fused?: boolean
+  notices?: GateInfo[]
 }
 
 export interface StageInfo {

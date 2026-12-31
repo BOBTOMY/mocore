@@ -14,6 +14,7 @@ import {
   type RoutesConfig,
   type StageInfo,
 } from '../api'
+import { downloadFrom } from '../download'
 import { STATUS_LABEL, countChars, fmtDate, fmtDateTime, lineMetaOf } from '../meta'
 import MdView from '../components/MdView.vue'
 
@@ -37,6 +38,7 @@ const providers = ref<Provider[]>([])
 const toast = ref('')
 const toastBad = ref(false)
 const confirming = ref(false)
+const exporting = ref(false)
 
 const generatingStage = ref<string | null>(null)
 const streamText = ref('')
@@ -124,6 +126,19 @@ const COMPOSER_PLACEHOLDER: Record<string, string> = {
   character_seed: '例如：主角的不变特征再狠一点，再加一个会倒戈的配角…',
   plan_volumes: '例如：第二卷的对手太弱，把卷末高潮写得更具体…',
   plan_chapters: '例如：第一卷前 3 章再快一点，期待清单压到 5 行以内…',
+}
+
+async function exportBook() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const name = await downloadFrom(`/api/projects/${projectId.value}/export/txt`, '全书.txt')
+    flash(`已导出 ${name}（${project.value?.chapter_count ?? 0} 章已定稿）`)
+  } catch (e) {
+    flash((e as Error).message, true)
+  } finally {
+    exporting.value = false
+  }
 }
 
 function flash(msg: string, bad = false) {
@@ -431,6 +446,14 @@ onMounted(load)
         <span class="tag" :class="lineMeta.cls">{{ lineMeta.name }}</span>
       </template>
       <div class="spacer"></div>
+      <button
+        class="btn btn-ghost btn-sm"
+        :disabled="!project?.chapter_count || exporting"
+        :title="project?.chapter_count ? '导出已定稿章节（全书 TXT）' : '有章节定稿后可导出全书 TXT'"
+        @click="exportBook"
+      >
+        {{ exporting ? '导出中…' : '导出全书 TXT' }}
+      </button>
       <router-link to="/settings/models" class="model-pill" :title="selectedRoute.ready ? '当前环节使用的模型' : selectedRoute.reason">
         <span class="dot" :class="{ bad: !selectedRoute.ready }"></span>
         <span>模型：{{ selectedRoute.label }}</span>

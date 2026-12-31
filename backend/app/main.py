@@ -5,6 +5,7 @@ M1：模型服务（服务商 CRUD、连通性测试、路由）+ 流水线前�
 M2：开书五环节（人物种子 → 分卷架构 → 章目录，G02 门控、四类锚点锁定）；
 M3：章节四环节（章框架 → 初稿 → 审查 → 定稿，G03–G06 / G09 / G11 门控）；
 M4：四本账（记忆库：人物 / 事实 / 伏笔 / 摘要，定稿后归纳 → 待确认 → 注入后续章节）；
+M5：MVP 收尾（G07 结构废片、G10 人名一致软提示、全书 / 单章 TXT·Markdown 导出）；
 同时托管 frontend/dist 的前端静态文件（存在时）。
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db
-from .api import auth, chapters, ledger, meta, models, pipeline, projects
+from .api import auth, chapters, export, ledger, meta, models, pipeline, projects
 from .api import settings as settings_api
 from .core.config import APP_NAME, APP_VERSION, settings
 from .services.storage import ensure_writable_dir
@@ -51,6 +52,7 @@ api.include_router(models.router)
 api.include_router(pipeline.router)
 api.include_router(chapters.router)
 api.include_router(ledger.router)
+api.include_router(export.router)
 
 
 @api.get("/health", tags=["health"])
