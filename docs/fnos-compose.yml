@@ -1,0 +1,23 @@
+# 墨核 MoCore · 飞牛 fnOS 界面粘贴版 Compose 片段
+# 用法：飞牛 Docker → Compose → 新增项目 → 粘贴本文件内容
+# 前提：已把 mocore:latest 镜像导入飞牛「本地镜像」（见 docs/05-飞牛NAS部署指南.md 第 2.2 节）
+# 只需修改 volumes 里冒号前的宿主机路径（文件管理 → 右键文件夹 → 详细信息 → 复制原始路径）
+services:
+  mocore:
+    image: mocore:latest
+    container_name: mocore
+    restart: unless-stopped
+    ports:
+      - "8787:8787"                 # 宿主机 8787 被占用时可改左侧端口（如 18787）；右侧容器端口不要动
+    volumes:
+      - /vol1/1000/novels/mocore:/data   # ← 改成你自己的书稿数据目录原始路径
+    environment:
+      - TZ=Asia/Shanghai
+      - MOCORE_DATA_DIR=/data
+      - MOCORE_PORT=8787
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8787/api/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

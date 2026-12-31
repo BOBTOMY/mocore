@@ -26,6 +26,7 @@
 | [docs/02-技术方案设计.md](docs/02-技术方案设计.md) | 架构、技术选型、部署（含飞牛 fnOS）、数据目录、流水线引擎、模型网关、REST/SSE API |
 | [docs/03-UI设计规范.md](docs/03-UI设计规范.md) | 设计 Tokens、七个页面线框、组件规范、响应式与文案 |
 | [docs/04-UI高保真原型.html](docs/04-UI高保真原型.html) | 单文件可交互原型（浏览器直接打开） |
+| [docs/05-飞牛NAS部署指南.md](docs/05-飞牛NAS部署指南.md) | 飞牛 fnOS 部署指南：界面版 / SSH 源码构建两条路线、首次配置、5 分钟冒烟验收清单、FAQ、反代 HTTPS（含界面粘贴版 [fnos-compose.yml](docs/fnos-compose.yml)） |
 
 ## 已实现
 
@@ -165,6 +166,7 @@ curl http://localhost:8787/api/health
 - 书稿目录：容器内 `/data/novels`（默认），初始化时或在书架右上角「存储」里可改
 - 模型 Key 主密钥：默认自动生成在 `/data/settings/.master_key`（与 `/data` 同卷备份即可）；也可用环境变量 `MOCORE_MASTER_KEY` 传入 base64 编码的 32 字节密钥。主密钥丢失后已保存的 Key 需重新填写
 - 国内构建慢时，在 `docker-compose.yml` 的 `build.args` 里打开 `NPM_REGISTRY` / `PIP_INDEX_URL` 镜像源
+- **飞牛 NAS（fnOS）用户**：按 [docs/05-飞牛NAS部署指南.md](docs/05-飞牛NAS部署指南.md) 操作（不想碰 SSH 就用文中的「界面部署」路线，粘贴 [docs/fnos-compose.yml](docs/fnos-compose.yml)）
 
 ## 本地开发
 
