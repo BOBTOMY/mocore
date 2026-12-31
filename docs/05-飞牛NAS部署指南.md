@@ -66,7 +66,10 @@ docker build -t mocore:latest .
 #   --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
 #   --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple .
 
-# 导出为压缩包（得到 mocore-latest.tar.gz，约 200–300 MB）
+# 导出为 .tar（走飞牛界面导入用这个，约 500–700 MB）
+docker save -o mocore-latest.tar mocore:latest
+
+# 或者导出为 gzip 压缩包（体积小，适合传输；但飞牛「从 NAS 文件添加」不认 .tar.gz，需先解压或走 SSH docker load）
 docker save mocore:latest | gzip > mocore-latest.tar.gz
 ```
 
@@ -74,16 +77,22 @@ docker save mocore:latest | gzip > mocore-latest.tar.gz
 
 ### 2.2 把镜像导入飞牛
 
-**方式一（界面）**：把 `mocore-latest.tar.gz` 通过飞牛「文件管理」上传到任意目录（如 `/vol1/1000/docker/`），然后：
+**方式一（界面）**：把导出好的镜像文件通过飞牛「文件管理」上传到 NAS 的任意目录（如 `/vol1/1000/docker/`），然后：
 
 1. 打开飞牛桌面 **Docker** → 左侧 **本地镜像**；
-2. 点 **导入 / 导入镜像** → 选择上传好的 `mocore-latest.tar.gz`；
-3. 等待导入完成，镜像列表里出现 **`mocore:latest`**。
+2. 点 **添加镜像 → 从 NAS 文件添加**（不同版本按钮叫「导入镜像」）；
+3. 在 NAS 目录里选中 **`mocore-latest.tar`** → 确认，等待导入完成，镜像列表出现 **`mocore:latest`**。
 
-**方式二（SSH）**：
+> ⚠️ **飞牛界面只认 `.tar` 文件，选不了 `.tar.gz`**。如果手上只有 `mocore-latest.tar.gz`，两种办法二选一：
+> - 先在电脑上解压成 `.tar` 再上传：macOS / Linux 执行 `gunzip -k mocore-latest.tar.gz`（得到 `mocore-latest.tar`）；Windows 用 7-Zip 右键「解压到当前文件夹」**一次**（只解压一层，得到 `.tar` 即可，不要再解第二层）；也可以在飞牛「文件管理」里右键该文件解压一次。
+> - 或者直接走下面的「方式二（SSH）」，`docker load` 原生支持 `.tar.gz`，不用解压。
+>
+> 另外「从 NAS 文件添加」浏览的是 **NAS 上的文件**，不是自己电脑的磁盘：请先把镜像文件通过「文件管理」上传到 NAS 再选。
+
+**方式二（SSH，`.tar` / `.tar.gz` 都直接支持）**：
 
 ```bash
-sudo docker load -i /vol1/1000/docker/mocore-latest.tar.gz
+sudo docker load -i /vol1/1000/docker/mocore-latest.tar.gz   # 是 .tar 就换成对应文件名
 sudo docker images | grep mocore     # 应看到 mocore  latest  ...
 ```
 
@@ -249,6 +258,7 @@ ls -la /vol1/1000/novels/mocore/novels/<作品ID>/ # project.yaml、stages/、ch
 | 页面打不开，`/api/health` 也连不上 | ① `sudo docker ps` 看容器是否 Up；② 确认访问的是 NAS 的局域网 IP 不是 `localhost`；③ 端口是不是被别的服务占用了（换 `"18787:8787"` 后访问 18787）；④ 检查飞牛防火墙是否放行 8787/TCP（仅局域网） |
 | 容器起不来，日志报 `ModuleNotFoundError: No module named 'httpx'` | 这是修复前的旧镜像 / 旧代码。走路线 B 请 `git pull` 后重建；走路线 A 请重新构建导出镜像 |
 | 页面时间差 8 小时（显示 UTC） | 旧镜像没装 tzdata。拉最新代码重建（现版本 Dockerfile 已内置 `TZ=Asia/Shanghai` + tzdata），并确认 compose 里有 `TZ=Asia/Shanghai` |
+| 「本地镜像 → 添加镜像」里选不到 `.tar.gz` 文件 | 飞牛界面只认 `.tar`：用 `gunzip -k xxx.tar.gz`（电脑/SSH）或 7-Zip / 飞牛文件管理解压一次得到 `.tar` 再导入；或直接用 SSH `sudo docker load -i xxx.tar.gz`（原生支持 gzip，无需解压） |
 | 界面 Compose 启动时报拉取失败 / `no such image` / `pull access denied` | 本地还没有 `mocore:latest` 镜像，先按 2.2 导入；确认导入后的镜像名就是 `mocore:latest`（`docker images` 查） |
 | 构建时 npm / pip 超时 | 路线 B 打开 `docker-compose.yml` 的 `build.args` 镜像源；路线 A 在电脑上构建时加 `--build-arg`（见 2.1） |
 | 拉 `node:22-alpine` / `python:3.12-slim` 基础镜像失败 | 在飞牛 Docker 设置里配镜像加速，或在能联网的电脑上构建并 `docker save` 成 tar 导入（路线 A） |
