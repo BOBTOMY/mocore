@@ -3,9 +3,10 @@ import { computed } from 'vue'
 import type { SelectionToolbarPos } from '../composables/useSelectionPolish'
 
 /**
- * 选区工具条：正文里选中 ≥2 字后浮出。
- * - 桌面：跟随选区上方（空间不足翻到下方）
- * - 手机：贴底固定，避开系统选区手柄
+ * 选区工具条：正文里选中 ≥2 字后浮出，贴着选区（桌面 / 手机同一套定位）。
+ * - 桌面：默认在选区上方，顶部放不下翻到下方
+ * - 手机：默认在选区下方（避开系统自带的选区菜单），底部放不下翻到上方
+ * 跨多行 / 跨屏的长选区以视口内最后一个可见行为锚点，不需要滚到整段末尾。
  */
 const props = defineProps<{ text: string; pos: SelectionToolbarPos }>()
 const emit = defineEmits<{
@@ -17,8 +18,8 @@ const emit = defineEmits<{
 }>()
 
 const count = computed(() => props.text.replace(/\s+/g, '').length)
-const style = computed(() => (props.pos.mobile ? {} : { top: `${props.pos.top}px`, left: `${props.pos.left}px` }))
-const modeClass = computed(() => (props.pos.mobile ? 'mobile' : props.pos.below ? 'below' : 'above'))
+const style = computed(() => ({ top: `${props.pos.top}px`, left: `${props.pos.left}px` }))
+const modeClass = computed(() => (props.pos.mobile ? ['mobile', props.pos.below ? 'below' : 'above'] : props.pos.below ? 'below' : 'above'))
 </script>
 
 <template>
@@ -67,9 +68,6 @@ const modeClass = computed(() => (props.pos.mobile ? 'mobile' : props.pos.below 
   transform: translate(-50%, 0);
 }
 .sel-float.mobile {
-  left: 50%;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  transform: translateX(-50%);
   padding: 6px 6px 6px 12px;
   box-shadow: 0 10px 28px rgba(31, 29, 26, 0.36);
 }
@@ -115,7 +113,6 @@ const modeClass = computed(() => (props.pos.mobile ? 'mobile' : props.pos.below 
 @keyframes sel-pop {
   from {
     opacity: 0;
-    transform: translate(-50%, -100%) scale(0.96);
   }
 }
 @media (max-width: 1023px) {

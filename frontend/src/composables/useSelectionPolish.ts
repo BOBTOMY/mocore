@@ -56,6 +56,13 @@ export function useSelectionPolish(options: UseSelectionPolishOptions) {
     selPos.value = null
   }
 
+  /**
+   * 工具条定位：始终贴着选区浮出（桌面与手机一致）。
+   * - 选区跨多行 / 跨屏时，取「视口内最后一个可见行」当锚点（即手指 / 鼠标停下的位置），
+   *   长段选中也不用滚到整段末尾才看到按钮
+   * - 桌面默认浮在选区上方、顶部放不下翻到下方；手机默认浮在选区下方（避开系统自带的「拷贝 / 粘贴」菜单），
+   *   底部放不下翻到上方
+   */
   function positionToolbar() {
     const el = options.contentWrap.value
     if (!el) return
@@ -63,21 +70,28 @@ export function useSelectionPolish(options: UseSelectionPolishOptions) {
     if (!sel || sel.isCollapsed || !sel.rangeCount) return
     const range = sel.getRangeAt(0)
     if (!el.contains(range.commonAncestorContainer)) return
-    if (window.matchMedia('(max-width: 1023px)').matches) {
-      selPos.value = { mobile: true, top: 0, left: 0, below: false }
-      return
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const mobile = window.matchMedia('(max-width: 1023px)').matches
+    const rects = Array.from(range.getClientRects()).filter((r) => r.width > 1 && r.height > 1)
+    let anchor: DOMRect | null = null
+    for (let i = rects.length - 1; i >= 0; i--) {
+      const r = rects[i]
+      if (r.bottom > 60 && r.top < vh - 8) {
+        anchor = r
+        break
+      }
     }
-    const rect = range.getBoundingClientRect()
-    if (!rect || (!rect.width && !rect.height)) return
-    const below = rect.top < 92
-    const half = 176
-    const left = Math.max(half, Math.min(rect.left + rect.width / 2, window.innerWidth - half))
-    selPos.value = {
-      mobile: false,
-      left,
-      below,
-      top: below ? Math.min(rect.bottom + 8, window.innerHeight - 44) : rect.top - 8,
-    }
+    if (!anchor) anchor = range.getBoundingClientRect()
+    if (!anchor || (!anchor.width && !anchor.height)) return
+    const half = Math.min(150, vw / 2 - 8)
+    const left = Math.max(half + 8, Math.min(anchor.left + anchor.width / 2, vw - half - 8))
+    const topLimit = mobile ? 62 : 72
+    const barRoom = 52
+    const fitsBelow = anchor.bottom + barRoom <= vh - 8
+    const below = mobile ? fitsBelow : anchor.top < topLimit + 18
+    const top = below ? Math.min(anchor.bottom + 10, vh - barRoom) : Math.max(anchor.top - 10, topLimit + 32)
+    selPos.value = { mobile, left, below, top }
   }
 
   function onSelectionChange() {
