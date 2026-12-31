@@ -6,7 +6,7 @@
 书稿以纯文本（Markdown + YAML + JSONL）存在你自己的目录里，手机、平板、电脑浏览器打开的都是同一份；
 模型 API 完全自选（OpenAI 兼容 / Anthropic / Ollama 本地），不绑定任何云服务。
 
-> 当前状态：**MVP（v0.1）已齐，v1.0 进行中：M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节 + M4 四本账（记忆库）+ M5 门控收尾与导出 + M6 规则包可编辑 / 快照备份 / PWA**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）、章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G11 全部落地（含 G07 结构废片、G10 人名一致软提示）、四类锚点锁定、四本账（人物 / 事实 / 伏笔 / 摘要）的定稿归纳 → 待确认 → 确认 / 驳回 → 注入后续章节上下文与记忆库页面，全书 / 单章 TXT、单章 Markdown 导出，内置规则包可在界面逐份改写（写入数据目录覆盖同名内置），作品级 zip 快照可随时创建 / 恢复 / 删除，以及可「添加到主屏幕」的 PWA（离线只缓存前端壳，接口与书稿永远直连你的 NAS）。一键推进与 TXT 导入按 v1.0 路线图继续推进。
+> 当前状态：**v1.0 已齐（M0–M7）：M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节 + M4 四本账（记忆库）+ M5 门控收尾与导出 + M6 规则包可编辑 / 快照备份 / PWA + M7 一键推进 / TXT 旧稿导入 / 手动新增章节**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）、章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G11 全部落地（含 G07 结构废片、G10 人名一致软提示）、四类锚点锁定、四本账（人物 / 事实 / 伏笔 / 摘要）的定稿归纳 → 待确认 → 确认 / 驳回 → 注入后续章节上下文与记忆库页面，全书 / 单章 TXT、单章 Markdown 导出，内置规则包可在界面逐份改写（写入数据目录覆盖同名内置），作品级 zip 快照可随时创建 / 恢复 / 删除，以及可「添加到主屏幕」的 PWA（离线只缓存前端壳，接口与书稿永远直连你的 NAS）；一键推进（单步 / 自动确认连续写到指定章数，遇门控拦截 / 熔断 / 出错自动暂停）与 TXT 旧稿导入（按「第 N 章」自动切章作为新书续写，可手动新增章节接着写）——v1.0 的完整闭环已走通。
 
 ## 能做什么
 
@@ -121,6 +121,21 @@
 | PWA | `frontend/public/`：`manifest.webmanifest`（墨核 MoCore / 墨核、standalone、`start_url` 与 `scope` 为 `/`、背景 `#f3eee3`、主题 `#1f1d1a`、192 / 512 / maskable 512 图标）、`icons/`（朱砂「墨」印图标 192 / 512 / maskable-512 / apple-touch-icon 180）、`sw.js`（`mocore-shell-v1`：预缓存 `/`、`/index.html`、manifest 与图标；导航请求网络优先、断网回退缓存壳；`/assets/` 与图标缓存优先运行时回填；**`/api/` 一律直连网络不缓存**；`activate` 清旧版本缓存）；`index.html` 补 manifest / theme-color / apple-touch-icon / iOS 独立应用 meta；`src/main.ts` 仅生产构建注册 Service Worker |
 | 离线降级 | 断网打开已缓存的前端壳时：`api()` 统一抛「无法连接墨核服务…」可读提示；路由守卫放行到登录页并显示黄色离线提示条 + 「重试连接」按钮，恢复联网后重试可继续登录 / 回到书架（书稿与生成必须联网，不做离线编辑） |
 
+### M7 v1.0（二）：一键推进 / TXT 旧稿导入 / 手动新增章节
+
+| 模块 | 说明 |
+|---|---|
+| 一键推进（服务） | `app/services/auto.py`：`next_step` 按当前状态找出下一个可执行步骤——先开书五环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录），确认完再按章目录顺序逐章走四环节（章框架 → 初稿 → 审查 → 定稿）；返回 `{kind, stage, name, chapter, chapter_title, status, action}`，`action ∈ generate / await_confirm / blocked / needs_human / busy`。`prepare_auto` 校验：同一作品同时只允许一次推进（内存锁 `_running`，SSE 流 `finally` 释放），`max_chapters` 取 1–20，下一步已被拦截 / 熔断 / 正在生成 / 已全部定稿时直接 409。不引入 tasks 任务队列表与 token 预算；四本账不自动归纳（每章定稿后到章节页右栏手动「从本章定稿归纳账本」） |
+| 一键推进策略 | `auto_confirm=false`（默认）：只生成下一个待做步骤，产出后停在「待确认」等作者确认；门控拦截 / 熔断 / 模型错误同样停下；若下一步本就是「待确认」则 0 步直接停。`auto_confirm=true`：门控通过的环节 / 章节自动确认，连续推进直到本次定稿 `max_chapters` 章停（`chapters_done`）或 `completed / blocked / needs_human / busy / error / max_steps`（步数上限 `max(40, max_chapters*6+10)`）；已处于 awaiting_confirm 的步骤在自动模式下直接确认后继续；只按本次新定稿章数计上限（开书五环节不计入）。每章定稿发 `chapter_done`（`no / title / word_count / finalized_total / finalized_this_run`） |
+| 一键推进接口 | `GET /api/projects/{id}/auto/next` → `{next, all_done, project, running}`；`POST /api/projects/{id}/auto/advance` body `{auto_confirm?: bool=false, max_chapters?: int=1}` → SSE：`meta` → 每步 `step_start{index,kind,stage,name,chapter,chapter_title}` → `delta` / `thinking` / `gate` → `step_done{status: awaiting_confirm\|blocked\|needs_human\|error, word_count, gate, message?}` →（自动确认时）`confirmed` → `chapter_done` → 最后 `stop{reason: awaiting_confirm\|completed\|chapters_done\|blocked\|needs_human\|busy\|error\|max_steps, message, next, project, steps, finalized_this_run}`；`max_chapters` 越界 422，作品不存在 404，正在推进 / 已被拦截 / 熔断 / 已全部定稿 409。每一步照常写产物、过门控、锁锚点、记 `usage.jsonl` |
+| 一键推进界面 | 工作台顶栏「⚡ 一键推进」按钮（章节卡片里也有入口）→ `components/AutoAdvanceModal.vue`：打开先读 `/auto/next` 显示下一步与状态；两种模式单选（单步：生成下一处停下等你看 / 自动确认：一路往下写 + 本次最多定稿 1–20 章）；开始后实时列出每一步（①②… 开书·环节 / 第 N 章《标题》·环节 + 字数 + 状态）并显示当前输出的尾部；结束后展示结果条（本次推进完成 / 已生成等待确认 / 被门控拦截 / 触发熔断 / 全书已全部定稿 / 已手动停止 等）与「关闭 / 完成」，结束时静默刷新工作台并聚焦到该看的环节。已全部定稿、下一步被拦截 / 熔断 / 正在生成时禁用开始并说明原因 |
+| TXT 旧稿导入（服务） | `app/services/importer.py`：请求用 JSON + base64（`content_b64`，不依赖 multipart），单文件上限 20 MB、最多 3000 章；解码顺序 UTF-16（带 BOM）→ UTF-8（含 BOM）→ GB18030；切章规则：行首「第 N 章 / 第N章 / 第二章 / 第 3 章 标题 / 第 2 章：标题 / 序章 / 序言 / 楔子 / 引子 / 序幕 / 尾声 / 后记 / 终章 / 番外一…」，标题行 ≤ 40 字且不以句末标点结尾；普通章没写标题记为「无题」；章节按出现顺序重新编号 1..N；空章跳过并给 warnings；开头 ≥ 50 字的非章节文字作为「序章」插入，不足 50 字忽略（提示「开头 N 字的书名 / 简介信息已忽略」） |
+| TXT 导入结果 | 导入时创建新作品（`as_new`：书名默认取文件名可改、选一条线路、一句话脑洞可留空），每章写 `chapters/NNNN-标题/final.md`（`status: confirmed`、`edited: manual`、`source: txt-import`，计入字数），开书五环节与每章四环节在 state 里全部标为 `confirmed`（`skipped: imported`），`plan_chapters` 合成「章目录（导入自旧稿）」产物，`project.yaml` 更新 `status: writing`、`current_stage: chapter_frame`、`chapter_count`、`word_count` 并记录 `imported_from{filename, encoding, chapters, word_count, imported_at}`；作品摘要接口带 `imported_from`。导入后即可导出全书 / 单章 TXT 与 MD，也可继续写（`/auto/next` 指向下一章的章框架） |
+| TXT 导入接口 | `POST /api/projects/import-txt/preview` body `{filename, content_b64}` → `{filename, suggest_name, encoding, size, chapter_count, word_count, chapters[前 12 章 {no,title,word_count}], more_chapters, preamble_chars, warnings}`；`POST /api/projects/import-txt` body `{filename, content_b64, name, genre_line, idea}` → `{project, imported{filename, encoding, chapters, word_count, warnings, chapter_titles[前 5]}}`；空内容 / 非法 base64 / 没有章节标题 / 线路非法 422 |
+| TXT 导入界面 | 书架顶栏「导入 TXT」与空书架「导入 TXT 旧稿」→ `components/ImportTxtModal.vue`：选择或拖入 TXT → 预览显示编码 / 大小 / 章数 / 字数、前 12 章列表与 warnings → 填书名（默认建议名）、一句话脑洞（可留空）、选线路 → 导入后回书架，卡片带「旧稿导入」标签；工作台左栏显示「来源：TXT 旧稿导入 · N 章」，并说明开书五环节已随旧稿跳过 |
+| 手动新增章节 | `POST /api/projects/{id}/chapters` body `{title, point?, hook?}` → 201 `{item, chapters}`：要求「章目录」已确认（否则 409）；标题去 `｜` 与换行后 1–60 字（否则 422），新章号 = 当前最大章号 + 1，卷号沿用最后一章；追加进章节索引并在 `05-plan-chapters.md` 末尾追加「第 N 章 标题｜看点｜钩子」一行（不改章目录状态与版本号）。章节页左栏「章节目录」右侧「＋ 新增章节」弹窗（标题 / 本章看点 / 章末钩子），新增后自动跳到新章的章框架页——导入旧稿后可「导入 → 新增一章 → 一键推进 / 逐环节续写」 |
+| 导入 / 已完成态界面 | 导入作品或已确认但没有产物文件的环节（导入跳过的构思 ~ 分卷架构）：工作台与章节页显示「已随旧稿导入跳过」卡片并引导查看定稿 / 进入章节工作区，不再提供「重新生成」；已确认环节的「开始〈环节〉」按钮统一置灰；章节目录卡片在全部定稿时显示「全书 N 章已全部定稿 ✓」并提示可导出全书或新增章节继续写 |
+
 接口（均在 `/api` 下，交互文档：`http://localhost:8787/api/docs`）：
 
 - 基础：`GET /api/health` · `GET /api/setup/status` · `GET /api/meta`
@@ -129,11 +144,13 @@
 - 设置：`GET /api/settings/storage` · `PUT /api/settings/storage`
 - 模型服务：`GET /api/models/templates` · `GET/POST /api/models/providers` · `PATCH/DELETE /api/models/providers/{id}` · `POST /api/models/providers/{id}/test` · `POST /api/models/providers/{id}/discover` · `GET/PUT /api/models/routes`
 - 流水线：`GET /api/projects/{id}/pipeline` · `GET/PUT /api/projects/{id}/stages/{stage}` · `POST /api/projects/{id}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/stages/{stage}/confirm`（`stage` 支持 `idea`、`concept`、`character_seed`、`plan_volumes`、`plan_chapters`）
-- 章节：`GET /api/projects/{id}/chapters`（章目录 + 每章四环节状态 / 是否定稿）· `GET /api/projects/{id}/chapters/{no}`（单章详情 + 邻章）· `GET/PUT /api/projects/{id}/chapters/{no}/stages/{stage}` · `POST /api/projects/{id}/chapters/{no}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/chapters/{no}/stages/{stage}/confirm`（`stage` 支持 `chapter_frame`、`draft`、`review`、`finalize`）
+- 章节：`GET /api/projects/{id}/chapters`（章目录 + 每章四环节状态 / 是否定稿）· `POST /api/projects/{id}/chapters`（手动新增一章：`{title, point?, hook?}`，201）· `GET /api/projects/{id}/chapters/{no}`（单章详情 + 邻章）· `GET/PUT /api/projects/{id}/chapters/{no}/stages/{stage}` · `POST /api/projects/{id}/chapters/{no}/stages/{stage}/generate`（SSE 流式）· `POST /api/projects/{id}/chapters/{no}/stages/{stage}/confirm`（`stage` 支持 `chapter_frame`、`draft`、`review`、`finalize`）
 - 四本账（记忆库）：`GET /api/projects/{id}/ledger`（四类计数与待确认总数）· `GET /api/projects/{id}/ledger/{kind}`（`kind` 支持 `characters`、`facts`、`foreshadows`、`summaries`；`?confirm=&q=&chapter=` 过滤，返回条目与计数）· `POST /api/projects/{id}/ledger/{kind}`（手动新增）· `PATCH/DELETE /api/projects/{id}/ledger/{kind}/{item_id}` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/confirm` · `POST /api/projects/{id}/ledger/{kind}/{item_id}/reject` · `GET /api/projects/{id}/chapters/{no}/ledger`（本章条目与计数）· `POST /api/projects/{id}/chapters/{no}/ledger/extract`（从本章定稿归纳账本）
 - 导出：`GET /api/projects/{id}/export/txt`（全书 TXT 下载）· `GET /api/projects/{id}/export/chapters/{no}?format=txt|md`（单章 TXT / Markdown 下载）
 - 规则包：`GET /api/rules`（列出 36 份与是否已自定义）· `GET /api/rules/{name}` · `PUT /api/rules/{name}`（保存自定义覆盖）· `DELETE /api/rules/{name}`（恢复内置）
 - 快照：`GET /api/projects/{id}/snapshots` · `POST /api/projects/{id}/snapshots` · `POST /api/projects/{id}/snapshots/{snap_id}/restore` · `DELETE /api/projects/{id}/snapshots/{snap_id}`
+- 一键推进：`GET /api/projects/{id}/auto/next`（下一步与是否已全部定稿）· `POST /api/projects/{id}/auto/advance`（SSE 流式；`{auto_confirm?: false, max_chapters?: 1}`）
+- 旧稿导入：`POST /api/projects/import-txt/preview`（预览切章结果）· `POST /api/projects/import-txt`（导入为新作品）
 
 ## 快速开始（Docker / NAS）
 
@@ -181,20 +198,20 @@ npm run dev          # http://localhost:5173
 │   │   ├── main.py         # 入口：/api 路由、静态托管、SPA 回退
 │   │   ├── core/           # config.py（数据目录/书稿目录）、security.py（哈希/会话）、crypto.py（Key 加解密）
 │   │   ├── db.py / deps.py # SQLite（users、sessions）与鉴权依赖
-│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / ledger / export / rules / snapshots / meta
+│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / ledger / export / rules / snapshots / auto / importer / meta
 │   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / chapter_frame_* / draft_* / review_* / finalize_common / summary_common / g07_judge_common / style_card（36 份）
-│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters / ledger / export / snapshots
-│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）、test_m4.py（四本账归纳 / 确认驳回 / 取代 / 上下文注入）、test_m5.py（G07 结构废片 / G10 人名一致 / TXT·MD 导出）、test_m6.py（规则包覆盖 / 快照备份 / PWA 资源）
+│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters / ledger / export / snapshots / auto / importer
+│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）、test_m4.py（四本账归纳 / 确认驳回 / 取代 / 上下文注入）、test_m5.py（G07 结构废片 / G10 人名一致 / TXT·MD 导出）、test_m6.py（规则包覆盖 / 快照备份 / PWA 资源）、test_m7.py（一键推进 / 新增章节 / TXT 导入）
 ├── frontend/               # Vue 3 + TS + Vite + Pinia + PWA
 │   ├── public/             # PWA：manifest.webmanifest / sw.js / icons（墨印 192 · 512 · maskable · apple-touch）
 │   └── src/
 │       ├── api.ts / router.ts / meta.ts / ledger.ts / download.ts / stores/auth.ts
 │       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ChapterView / LedgerView / ModelsView / RulesView / SnapshotsView
-│       └── components/     # NewProjectModal / StorageModal / ProviderModal / MdView
+│       └── components/     # NewProjectModal / ImportTxtModal / StorageModal / ProviderModal / AutoAdvanceModal / MdView
 └── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
 ```
 
-MVP（v0.1）功能已齐：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出；M6 已交付 v1.0 的规则包可编辑、快照备份、PWA。v1.0 剩余：一键推进、TXT 导入。
+M0–M7 已交付，**v1.0 完整闭环**：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出 + 规则包可编辑 + 快照备份 + PWA + 一键推进 + TXT 旧稿导入与续写 + 手动新增章节；后端 22 个测试通过（`pytest`），前端 `vue-tsc` + `vite build` 通过。下一步 v1.1：暗色、用量统计、路由回退、Git 快照。
 
 ## 路线图
 
@@ -207,7 +224,7 @@ MVP（v0.1）功能已齐：开书五环节 + 章节四环节 + 四本账 + G01�
 | M4 四本账（记忆库） ✅ | 定稿回写、确认后注入后续章节 | 人物 / 事实 / 伏笔 / 摘要四个 JSONL 账本、定稿后归纳（`summary` 任务 + `summary_common.md`）、待确认 / 确认 / 驳回 / 手动新增 / 编辑 / 删除、同名取代、上下文注入块与 `meta.ledger`、记忆库页 `/projects/:id/ledger`、章节右栏与工作台右栏接入 | 已完成 |
 | M5 门控收尾与导出 ✅ | MVP（v0.1）收尾 | G07 结构废片（程序规则 + 轻量模型判定 + G08 熔断）、G10 人名一致软提示（多软提示共存）、全书 TXT / 单章 TXT·Markdown 导出与 `exports/` 副本、工作台与章节页导出入口、36 份规则包 | 已完成 |
 | M6 规则包 / 快照 / PWA ✅ | v1.0（一） | 规则包自定义覆盖（`/settings/rules`，36 份逐份可改、恢复内置）、作品快照 zip（创建 / 列表 / 恢复 / 删除，保留 30 份，`/projects/:id/snapshots`）、PWA（manifest / 图标 / Service Worker / 离线降级） | 已完成 |
-| v1.0（二） | 完整闭环 | 一键推进（按门控自动推进到下一个待确认点）、TXT 导入（已有书稿分章导入续写） | +1–2 周 |
+| M7 一键推进 / TXT 导入 ✅ | v1.0（二） | 一键推进（SSE，单步 / 自动确认连续推进到指定章数，门控拦截 / 熔断 / 出错自动暂停）、TXT 旧稿导入（自动切章作为新书续写）、手动新增章节、导入 / 已完成态界面 | 已完成 |
 | v1.1 | 打磨 | 暗色、用量统计、路由回退、Git 快照 | +2 周 |
 | v2.0 | 进阶 | 多用户 / 权限、多库、关系图谱、向量检索、拆书对标 | 后续 |
 

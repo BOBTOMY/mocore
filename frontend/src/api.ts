@@ -46,6 +46,15 @@ export interface Project {
   chapter_count: number
   created_at: string
   updated_at: string
+  imported_from?: ImportedFrom
+}
+
+export interface ImportedFrom {
+  filename?: string
+  encoding?: string
+  chapters?: number
+  word_count?: number
+  imported_at?: string
 }
 
 export interface StorageInfo {
@@ -465,4 +474,58 @@ export interface SnapshotListResult {
 export interface SnapshotRestoreResult {
   snapshot: SnapshotInfo
   project: Project
+}
+
+/* ------------------------------------------------------------ 一键推进 & TXT 导入（M7） */
+export interface AutoNextStep {
+  kind: 'stage' | 'chapter'
+  stage: string
+  name: string
+  chapter: number | null
+  chapter_title: string | null
+  status: string
+  action: 'generate' | 'await_confirm' | 'blocked' | 'needs_human' | 'busy'
+}
+
+export interface AutoStatus {
+  next: AutoNextStep | null
+  all_done: boolean
+  project: Project
+  running: boolean
+}
+
+export interface TxtPreviewChapter {
+  no: number
+  title: string
+  word_count: number
+}
+
+export interface TxtPreviewResult {
+  filename: string
+  suggest_name: string
+  encoding: string
+  size: number
+  chapter_count: number
+  word_count: number
+  chapters: TxtPreviewChapter[]
+  more_chapters: number
+  preamble_chars: number
+  warnings: string[]
+}
+
+export interface TxtImportResult {
+  project: Project
+  imported: {
+    filename: string
+    encoding: string
+    chapters: number
+    word_count: number
+    warnings: string[]
+    chapter_titles: string[]
+  }
+}
+
+export interface AddChapterResult {
+  item: ChapterItem
+  chapters: ChaptersList
 }

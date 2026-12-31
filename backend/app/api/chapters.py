@@ -26,6 +26,12 @@ class ChapterEditPayload(BaseModel):
     rev: int | None = None
 
 
+class ChapterCreatePayload(BaseModel):
+    title: str
+    point: str = ""
+    hook: str = ""
+
+
 def _http(exc: ChapterError | ProjectError) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.detail)
 
@@ -39,6 +45,14 @@ def _sse(event: dict) -> str:
 def list_chapters(project_id: str) -> dict:
     try:
         return svc.list_chapters(project_id)
+    except (ChapterError, ProjectError) as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/chapters", status_code=201)
+def add_chapter(project_id: str, payload: ChapterCreatePayload) -> dict:
+    try:
+        return svc.add_chapter(project_id, payload.title, payload.point, payload.hook)
     except (ChapterError, ProjectError) as exc:
         raise _http(exc) from exc
 

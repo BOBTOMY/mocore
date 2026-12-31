@@ -17,6 +17,7 @@ import {
 import { downloadFrom } from '../download'
 import { STATUS_LABEL, countChars, fmtDate, fmtDateTime, lineMetaOf } from '../meta'
 import MdView from '../components/MdView.vue'
+import AutoAdvanceModal from '../components/AutoAdvanceModal.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -39,6 +40,8 @@ const toast = ref('')
 const toastBad = ref(false)
 const confirming = ref(false)
 const exporting = ref(false)
+const showAuto = ref(false)
+const autoBusy = ref(false)
 
 const generatingStage = ref<string | null>(null)
 const streamText = ref('')
@@ -77,6 +80,7 @@ const canStart = computed(() => {
   const info = selectedInfo.value
   if (!info || !info.implemented || generatingStage.value) return false
   if (!prereqOk.value) return false
+  if (info.status === 'confirmed') return false
   return !selectedArtifact.value?.exists
 })
 
@@ -180,12 +184,15 @@ function routeView(stageId: string): { label: string; ready: boolean; reason: st
 
 function pickFocus(pipe: PipelineInfo): string {
   const impl = pipe.stages.filter((s) => s.implemented)
-  return (
+  const found =
     impl.find((s) => s.status === 'awaiting_confirm') ||
     impl.find((s) => s.status === 'blocked') ||
-    impl.find((s) => s.is_current) ||
-    impl[impl.length - 1]
-  )?.id ?? 'idea'
+    impl.find((s) => s.is_current)
+  if (found) return found.id
+  // 开书五环节都走完后落到章节工作区入口卡片（按章进行）
+  const chapterStep = pipe.stages.find((s) => s.scope === 'chapter')
+  if (chapterStep) return chapterStep.id
+  return impl[impl.length - 1]?.id ?? 'idea'
 }
 
 function isChapterStep(s: StageInfo): boolean {
@@ -234,6 +241,42 @@ async function loadArtifact(stage: string) {
     artifacts[stage] = await api<Artifact>(`/projects/${projectId.value}/stages/${stage}`)
   } catch {
     /* 忽略单个环节的读取失败 */
+  }
+}
+
+/** 一键推进结束后静默刷新：不闪 loading，不打断当前视图之外的滚动位置 */
+async function softReload(pick = true) {
+  try {
+    const [p, pipe, chs, lsum] = await Promise.all([
+      api<Project>(`/projects/${projectId.value}`),
+      api<PipelineInfo>(`/projects/${projectId.value}/pipeline`),
+      api<ChaptersList>(`/projects/${projectId.value}/chapters`),
+      api<LedgerSummary>(`/projects/${projectId.value}/ledger`),
+    ])
+    project.value = p
+    pipeline.value = pipe
+    chaptersList.value = chs
+    ledgerSummary.value = lsum
+    await Promise.all(pipe.stages.filter((s) => s.implemented).map((s) => loadArtifact(s.id)))
+    if (pick) selected.value = pickFocus(pipe)
+  } catch {
+    /* 刷新失败时保留当前界面状态，下次手动刷新会恢复 */
+  }
+}
+
+async function onAutoDone(payload: { reason: string; finalized: number; steps: number }) {
+  autoBusy.value = true
+  try {
+    await softReload(true)
+  } finally {
+    autoBusy.value = false
+  }
+  if (payload.reason === 'chapters_done' || payload.reason === 'completed') {
+    flash(payload.finalized ? `一键推进完成，本次定稿 ${payload.finalized} 章` : '一键推进完成')
+  } else if (payload.reason === 'awaiting_confirm') {
+    flash('已生成下一步，确认后才会继续')
+  } else if (payload.reason === 'blocked' || payload.reason === 'needs_human') {
+    flash('一键推进已暂停：有步骤需要你处理', true)
   }
 }
 
@@ -446,6 +489,14 @@ onMounted(load)
         <span class="tag" :class="lineMeta.cls">{{ lineMeta.name }}</span>
       </template>
       <div class="spacer"></div>
+      <button
+        class="btn btn-primary btn-sm auto-btn"
+        :disabled="loading || !project || autoBusy"
+        :title="'从当前进度自动往下写：开书五环节 → 逐章推进；可单步或自动确认'"
+        @click="showAuto = true"
+      >
+        ⚡ 一键推进
+      </button>
       <router-link :to="{ name: 'snapshots', params: { id: projectId } }" class="btn btn-ghost btn-sm">快照</router-link>
       <button
         class="btn btn-ghost btn-sm"
@@ -498,11 +549,20 @@ onMounted(load)
               <dd>{{ currentStageName }}</dd>
               <dt>创建于</dt>
               <dd>{{ fmtDate(project.created_at) }}</dd>
+              <template v-if="project.imported_from">
+                <dt>来源</dt>
+                <dd class="imported-src" :title="project.imported_from.filename || ''">
+                  TXT 旧稿导入<span v-if="project.imported_from.chapters"> · {{ project.imported_from.chapters }} 章</span>
+                </dd>
+              </template>
             </dl>
             <div class="idea-box">
               <span class="idea-label">一句话脑洞</span>
               <p>{{ project.idea || '（未填写）' }}</p>
             </div>
+            <p v-if="project.imported_from" class="side-note imported-note">
+              本书由 <span class="mono">{{ project.imported_from.filename || '旧稿.txt' }}</span> 导入：开书五环节与导入章节已标记为已确认，直接进入章节工作区续写；想加新章，到章节工作区左栏「＋ 新增章节」。
+            </p>
           </section>
 
           <section class="side-block">
@@ -575,12 +635,23 @@ onMounted(load)
                 章框架、初稿、审查、定稿这四步按章推进：打开章节工作区选一章，从章框架一路写到定稿。每章确认定稿后，正文会写进
                 <span class="mono">chapters/</span> 并计入书稿字数。
               </p>
-              <p v-if="chaptersList && chaptersList.total" class="stage-intro">
+              <p v-if="chaptersList && chaptersList.total && chaptersList.finalized >= chaptersList.total" class="stage-intro">
+                <b>全书 {{ chaptersList.total }} 章已全部定稿 ✓</b> 可以导出全书 TXT，或在章节工作区左栏「＋ 新增章节」加下一章继续写，也可以点顶栏「⚡ 一键推进」。
+              </p>
+              <p v-else-if="chaptersList && chaptersList.total" class="stage-intro">
                 章目录已规划 {{ chaptersList.total }} 章，已定稿 {{ chaptersList.finalized }} 章<template v-if="firstChapterNo"> 下一章从第 {{ firstChapterNo }} 章开始</template>。
               </p>
               <div class="card-foot">
                 <router-link v-if="chaptersList?.ready" :to="chapterWorkspaceLink" class="btn btn-primary">进入章节工作区 →</router-link>
                 <span v-else class="foot-hint">需要先确认「章目录」环节，才有章节可以写</span>
+                <button
+                  v-if="chaptersList?.ready"
+                  class="btn btn-ghost"
+                  :disabled="generatingStage !== null"
+                  @click="showAuto = true"
+                >
+                  ⚡ 一键推进
+                </button>
               </div>
             </section>
 
@@ -591,6 +662,19 @@ onMounted(load)
               <p class="placeholder-desc">
                 这个环节将在后续版本开放。当前版本已开放开书五环节：「构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录」，把选题、人物、分卷和章目录定下来。
               </p>
+            </section>
+
+            <!-- 已确认但没有产物：导入旧稿时跳过开书环节 -->
+            <section v-else-if="selectedInfo.status === 'confirmed' && (!selectedArtifact || !selectedArtifact.exists)" class="stage-card start">
+              <span class="badge badge-jade">已确认 ✓</span>
+              <h2 class="card-title">{{ selectedInfo.name }} · 已随旧稿导入跳过</h2>
+              <p class="stage-intro">
+                本书由 TXT 旧稿导入，开书五环节已标记为已确认，不会再重新生成。章节正文与章目录可以在章节工作区查看与续写。
+              </p>
+              <div class="card-foot">
+                <router-link v-if="chaptersList?.ready" :to="chapterWorkspaceLink" class="btn btn-primary">进入章节工作区 →</router-link>
+                <span v-else class="foot-hint">本环节无产物文件</span>
+              </div>
             </section>
 
             <!-- 还没开始 -->
@@ -744,6 +828,8 @@ onMounted(load)
         </aside>
       </div>
     </template>
+
+    <AutoAdvanceModal v-if="showAuto && project" :project="project" @close="showAuto = false" @done="onAutoDone" />
 
     <transition name="fade">
       <div v-if="toast" class="toast" :class="{ bad: toastBad }">{{ toast }}</div>
@@ -1378,6 +1464,12 @@ onMounted(load)
 }
 .ws-error p {
   margin-bottom: 14px;
+}
+.imported-src {
+  font-size: 12px;
+}
+.imported-note {
+  margin-top: 10px;
 }
 .toast {
   position: fixed;

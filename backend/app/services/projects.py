@@ -100,7 +100,7 @@ def _dump(project: dict[str, Any]) -> None:
 
 def _summary(project: dict[str, Any]) -> dict[str, Any]:
     stage = project.get("current_stage", "idea")
-    return {
+    data: dict[str, Any] = {
         "id": project.get("id"),
         "name": project.get("name"),
         "idea": project.get("idea", ""),
@@ -113,6 +113,9 @@ def _summary(project: dict[str, Any]) -> dict[str, Any]:
         "created_at": project.get("created_at"),
         "updated_at": project.get("updated_at"),
     }
+    if project.get("imported_from"):
+        data["imported_from"] = project["imported_from"]
+    return data
 
 
 def create_project(name: str, idea: str, genre_line: str) -> dict[str, Any]:

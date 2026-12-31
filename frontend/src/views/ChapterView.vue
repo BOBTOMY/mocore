@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   api,
   streamSSE,
+  type AddChapterResult,
   type Artifact,
   type ChapterDetail,
   type ChapterLedger,
@@ -65,6 +66,14 @@ const editing = ref(false)
 const editText = ref('')
 const savingEdit = ref(false)
 
+/* 手动新增章节（M7）：导入旧稿后接着写，或临时加章 */
+const showAddChapter = ref(false)
+const addTitle = ref('')
+const addPoint = ref('')
+const addHook = ref('')
+const adding = ref(false)
+const addErr = ref('')
+
 const stages = computed<ChapterStageInfo[]>(() => detail.value?.stages ?? [])
 const selectedInfo = computed<ChapterStageInfo | null>(() => stages.value.find((s) => s.stage === selected.value) ?? null)
 const selectedArtifact = computed<ChapterStageInfo | null>(() => (selectedInfo.value?.exists ? selectedInfo.value : null))
@@ -105,6 +114,7 @@ const canStart = computed(() => {
   if (!info || generatingStage.value) return false
   if (!prereqOk.value) return false
   if (info.status === 'needs_human') return false
+  if (info.status === 'confirmed') return false
   return !info.exists
 })
 
@@ -283,6 +293,49 @@ function selectChapter(no: number) {
   }
   if (no === chapterNo.value) return
   router.push({ name: 'chapter', params: { id: projectId.value, no: String(no) } })
+}
+
+function openAddChapter() {
+  if (!chapters.value?.plan_confirmed) {
+    flash('请先回工作台确认「章目录」环节，再新增章节', true)
+    return
+  }
+  if (generatingStage.value) {
+    flash('正在生成中，请稍候')
+    return
+  }
+  addTitle.value = ''
+  addPoint.value = ''
+  addHook.value = ''
+  addErr.value = ''
+  showAddChapter.value = true
+}
+
+async function submitAddChapter() {
+  if (adding.value) return
+  const title = addTitle.value.trim()
+  if (!title) {
+    addErr.value = '请填写章节标题'
+    return
+  }
+  addErr.value = ''
+  adding.value = true
+  try {
+    const res = await api<AddChapterResult>(`/projects/${projectId.value}/chapters`, {
+      method: 'POST',
+      body: JSON.stringify({ title, point: addPoint.value.trim(), hook: addHook.value.trim() }),
+    })
+    chapters.value = res.chapters
+    showAddChapter.value = false
+    flash(`已新增第 ${res.item.no} 章《${res.item.title}》`)
+    if (res.item.no !== chapterNo.value) {
+      router.push({ name: 'chapter', params: { id: projectId.value, no: String(res.item.no) } })
+    }
+  } catch (e) {
+    addErr.value = (e as Error).message
+  } finally {
+    adding.value = false
+  }
 }
 
 async function refreshAll() {
@@ -582,7 +635,17 @@ watch(
         <!-- 左栏：章节目录 -->
         <aside class="ws-left">
           <section class="side-block">
-            <h3 class="side-title">章节目录 <span class="side-count">{{ chapters?.total ?? 0 }} 章</span></h3>
+            <div class="ch-head">
+              <h3 class="side-title">章节目录 <span class="side-count">{{ chapters?.total ?? 0 }} 章</span></h3>
+              <button
+                class="btn btn-text btn-sm ch-add"
+                :disabled="!chapters?.plan_confirmed || !!generatingStage"
+                :title="chapters?.plan_confirmed ? '在章目录末尾新增一章' : '先确认「章目录」环节'"
+                @click="openAddChapter"
+              >
+                ＋ 新增章节
+              </button>
+            </div>
             <div class="ch-list">
               <template v-for="(it, idx) in chapters?.items ?? []" :key="it.no">
                 <div v-if="isVolStart(idx)" class="ch-vol">第 {{ it.volume }} 卷</div>
@@ -636,6 +699,19 @@ watch(
               <div class="card-foot">
                 <button class="btn btn-ghost btn-sm" @click="stop">■ 停止生成</button>
                 <span class="foot-hint">生成完成后自动写入章节目录，可随时停下来写修改意见</span>
+              </div>
+            </section>
+
+            <!-- 已确认但没有产物：TXT 旧稿导入时跳过 -->
+            <section v-else-if="selectedInfo.status === 'confirmed' && !selectedArtifact" class="stage-card start">
+              <span class="badge badge-jade">已确认 ✓</span>
+              <h2 class="card-title">{{ selectedInfo.name }} · 已随旧稿导入跳过</h2>
+              <p class="stage-intro">
+                第 {{ chapterNo }} 章由 TXT 旧稿导入：章框架、初稿、审查已标记为已确认，不再重新生成。正文在「定稿」里，可以直接查看、导出本章 TXT，或接着写下一章。
+              </p>
+              <div class="card-foot">
+                <button class="btn btn-primary" @click="selected = 'finalize'">查看本章定稿 →</button>
+                <span class="foot-hint">想接着写下一章，点左栏「＋ 新增章节」</span>
               </div>
             </section>
 
@@ -917,6 +993,33 @@ watch(
       </div>
     </template>
 
+    <div v-if="showAddChapter" class="modal-backdrop" @click.self="showAddChapter = false">
+      <div class="modal add-modal" role="dialog" aria-modal="true" aria-label="新增章节">
+        <button class="modal-close" aria-label="关闭" :disabled="adding" @click="showAddChapter = false">✕</button>
+        <span class="eyebrow">新增章节</span>
+        <h2 class="modal-title">在章目录末尾加一章</h2>
+        <p class="modal-sub">
+          新章节会追加到章目录产物（<span class="mono">05-plan-chapters.md</span>）和章节索引里，之后可以写章框架 → 初稿 → 审查 → 定稿。
+        </p>
+        <form @submit.prevent="submitAddChapter">
+          <label class="field-label" for="add-title">章节标题 <span class="opt">最多 60 字，不需要带「第 N 章」前缀</span></label>
+          <input id="add-title" v-model="addTitle" class="input" maxlength="60" placeholder="例如：新案上门" :disabled="adding" />
+          <label class="field-label" for="add-point">本章看点 <span class="opt">可留空，会写进章目录的「看点」列</span></label>
+          <input id="add-point" v-model="addPoint" class="input" maxlength="120" placeholder="例如：旧案卷宗被人重新翻出来" :disabled="adding" />
+          <label class="field-label" for="add-hook">章末钩子 <span class="opt">可留空，例如：悬念 / 反转 / 期待</span></label>
+          <input id="add-hook" v-model="addHook" class="input" maxlength="120" placeholder="悬念" :disabled="adding" />
+          <div v-if="addErr" class="error-text">{{ addErr }}</div>
+          <div class="modal-foot">
+            <span class="hint">新增后会自动跳到新章节的章框架页；章目录的缺口编号不会被改动。</span>
+            <button type="button" class="btn btn-ghost" :disabled="adding" @click="showAddChapter = false">取消</button>
+            <button type="submit" class="btn btn-primary" :disabled="adding || !addTitle.trim()">
+              {{ adding ? '新增中…' : '新增章节 →' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <transition name="fade">
       <div v-if="toast" class="toast" :class="{ bad: toastBad }">{{ toast }}</div>
     </transition>
@@ -924,6 +1027,40 @@ watch(
 </template>
 
 <style scoped>
+.ch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ch-head .side-title {
+  margin: 0;
+}
+.ch-add {
+  padding: 2px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.add-modal {
+  width: min(560px, 100%);
+}
+.add-modal .eyebrow {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+.add-modal .modal-title {
+  margin-top: 4px;
+  font-size: 22px;
+  font-weight: 700;
+}
+.add-modal .modal-sub {
+  margin: 4px 0 6px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
 .ch-page {
   min-height: 100vh;
   display: flex;

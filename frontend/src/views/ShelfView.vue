@@ -5,6 +5,7 @@ import { api, type GenreLine, type Project, type StorageInfo } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { STATUS_LABEL, lineMetaOf } from '../meta'
 import NewProjectModal from '../components/NewProjectModal.vue'
+import ImportTxtModal from '../components/ImportTxtModal.vue'
 import StorageModal from '../components/StorageModal.vue'
 
 const router = useRouter()
@@ -14,6 +15,7 @@ const projects = ref<Project[]>([])
 const genreLines = ref<GenreLine[]>([])
 const storage = ref<StorageInfo | null>(null)
 const showNew = ref(false)
+const showImport = ref(false)
 const showStorage = ref(false)
 const toast = ref('')
 const loading = ref(true)
@@ -100,6 +102,12 @@ function onCreated(p: Project) {
   flash(`已创建《${p.name}》，停在「构思」环节`)
 }
 
+function onImported(p: Project) {
+  showImport.value = false
+  projects.value.unshift(p)
+  flash(`已导入《${p.name}》：${p.chapter_count} 章 / ${formatWords(p.word_count)}，直接进入章节工作区续写`)
+}
+
 async function onStorageUpdated(info: StorageInfo) {
   storage.value = info
   try {
@@ -141,6 +149,7 @@ onMounted(loadAll)
       </button>
       <span class="user-chip">{{ auth.user?.username }}</span>
       <button class="btn btn-text btn-sm" @click="logout">退出</button>
+      <button class="btn btn-ghost btn-sm" title="导入 TXT 旧稿，按「第 N 章」自动切章作为新书继续写" @click="showImport = true">导入 TXT</button>
       <button class="btn btn-primary btn-sm" @click="showNew = true">＋ 新建作品</button>
     </header>
 
@@ -181,6 +190,7 @@ onMounted(loadAll)
               <div class="book-tags">
                 <span class="tag" :class="lineCls(p.genre_line)">{{ lineName(p.genre_line) }}</span>
                 <span class="tag tag-gray">{{ statusLabel(p.status) }}</span>
+                <span v-if="p.imported_from" class="tag tag-gray">旧稿导入</span>
               </div>
               <div class="book-meta">第 {{ p.chapter_count }} 章 · {{ formatWords(p.word_count) }}</div>
               <div class="book-stage"><span class="dot-ok"></span>{{ stageLabel(p.current_stage) }}</div>
@@ -201,11 +211,15 @@ onMounted(loadAll)
         <div class="empty-seal">墨</div>
         <h2>书架还空着</h2>
         <p>写下第一句话，剩下的交给八环节流水线。</p>
-        <button class="btn btn-primary" @click="showNew = true">＋ 新建第一部作品</button>
+        <div class="empty-actions">
+          <button class="btn btn-primary" @click="showNew = true">＋ 新建第一部作品</button>
+          <button class="btn btn-ghost" @click="showImport = true">导入 TXT 旧稿</button>
+        </div>
       </div>
     </main>
 
     <NewProjectModal v-if="showNew" :genre-lines="genreLines" @close="showNew = false" @created="onCreated" />
+    <ImportTxtModal v-if="showImport" :genre-lines="genreLines" @close="showImport = false" @imported="onImported" />
     <StorageModal v-if="showStorage" @close="showStorage = false" @updated="onStorageUpdated" />
 
     <transition name="fade">
@@ -215,6 +229,12 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
+.empty-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
 .shelf-page {
   min-height: 100vh;
   display: flex;

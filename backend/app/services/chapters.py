@@ -1338,3 +1338,44 @@ def save_manual_edit(project_id: str, no: int, stage: str, content: str, rev: in
     pipe._save_state(project_id, state)
     _write_meta_yaml(project_id, item, state)
     return get_chapter_artifact(project_id, no, stage)
+
+
+def add_chapter(project_id: str, title: str, point: str = "", hook: str = "") -> dict[str, Any]:
+    """手动新增一章（追加到章目录末尾）：用于导入旧稿续写或临时加章。需要「章目录」已确认。"""
+    try:
+        projects_svc.load_project(project_id)
+    except _ProjectError as exc:
+        raise _wrap(exc) from exc
+    state = _load_state(project_id)
+    if state["stages"].get("plan_chapters", {}).get("status") != "confirmed":
+        raise ChapterError(409, "请先确认「章目录」环节，再新增章节")
+
+    title = re.sub(r"[｜|\r\n\t]+", " ", (title or "")).strip()
+    title = " ".join(title.split())
+    if not title:
+        raise ChapterError(422, "章节标题不能为空")
+    if len(title) > 60:
+        raise ChapterError(422, "章节标题最多 60 个字")
+    point = " ".join(re.sub(r"[｜|\r\n\t]+", " ", point or "").split())[:120]
+    hook = " ".join(re.sub(r"[｜|\r\n\t]+", " ", hook or "").split())[:120]
+
+    items = sorted(get_index(project_id), key=lambda x: int(x["no"]))
+    no = max((int(x["no"]) for x in items), default=0) + 1
+    volume = int(items[-1].get("volume") or 1) if items else 1
+    item: dict[str, Any] = {"no": no, "title": title, "volume": volume, "point": point, "hook": hook, "dir": None}
+    items.append(item)
+    _save_index(project_id, items)
+
+    # 同步追加到 05-plan-chapters.md，保持章目录产物与章节索引一致（不改动其状态 / 版本号）
+    raw = pipe._read_artifact_raw(project_id, "plan_chapters")
+    if raw is not None:
+        line = f"第 {no} 章 {title}"
+        if point:
+            line += f"｜{point}"
+        if hook:
+            line += f"｜{hook}"
+        body = raw["content"].rstrip() + "\n" + line
+        meta = {k: v for k, v in raw["meta"].items() if k not in ("stage", "title")}
+        pipe._write_artifact(project_id, "plan_chapters", body, meta)
+
+    return {"item": item, "chapters": list_chapters(project_id)}
