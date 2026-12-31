@@ -278,7 +278,30 @@ ls -la /vol1/1000/novels/mocore/novels/<作品ID>/ # project.yaml、stages/、ch
 
 ---
 
-## 7. 可选：加 HTTPS 与外网访问
+## 7. 可选：外网访问（HTTPS / 组网）
+
+### 7.0 先说明：为什么 FNID / FN Connect 打不开 8787
+
+飞牛的 **FN Connect（FNID）** 只中转 fnOS 的 Web 桌面（5666 / 5667）和应用中心里带桌面图标的官方应用，**不是通用的端口转发**，到不了自己用 Docker 跑的自定义端口（8787）。所以「FNID 域名只能登录 NAS、连不上 8787」是正常现象，不是 MoCore 的问题。
+
+外网要用 MoCore，按下面任选一条（推荐顺序）：
+
+| 方案 | 适合谁 | 优点 | 代价 |
+|---|---|---|---|
+| **A. 异地组网 VPN**（Tailscale / ZeroTier / EasyTier） | 几乎没有公网条件、想最快用上 | 不用买域名、不暴露公网端口、手机电脑装个客户端就用 | 需要每台设备装客户端并登录同一账号；组网 IP 访问是 `http://`，PWA 离线壳仍不可用（功能不受影响） |
+| **B. 反代 + HTTPS**（Lucky / Nginx Proxy Manager + 域名 + DDNS） | 有公网 IPv4 或 IPv6、想长期稳定用 | 浏览器直接开域名，手机可装 PWA 离线壳，体验最好 | 要域名、DDNS、证书、端口放行，配置步骤最多 |
+| **C. 无公网穿透**（Cloudflare Tunnel / Lucky STUN 穿透 / frp + 公网 VPS） | 没有公网 IP 但想要 B 的体验 | 不用公网端口 | 多一个依赖，速度看中转线路 |
+
+#### 方案 A：异地组网（最省事）
+
+1. 飞牛应用中心搜 **Tailscale** 安装（或 Docker 部署），按引导登录你的 Tailscale 账号（或填 auth key）。
+2. 手机 / 电脑装 Tailscale 客户端，登录同一个账号。
+3. 在飞牛 Tailscale 管理页看它的 `100.x.x.x` 地址，手机/电脑浏览器打开 `http://100.x.x.x:8787` 即可。
+4. 可选：Tailscale 后台打开 **MagicDNS / HTTPS** 后能用 `https://<机器名>.<tailnet>.ts.net` 访问，PWA 离线壳也能启用（配好 HTTPS 后记得给容器加 `MOCORE_PUBLIC_URL`）。
+
+ZeroTier / EasyTier 思路一样：NAS 与手机电脑加入同一个虚拟局域网，用虚拟 IP + 8787 端口访问。
+
+#### 方案 B：反代 + HTTPS（长期方案）
 
 **原则：只反代，不直接暴露 8787。** 飞牛社区常用做法是 Lucky / Nginx Proxy Manager，或飞牛「系统设置 → 安全性 → 证书」上传证书后在任何反代工具里用。
 
@@ -293,6 +316,16 @@ ls -la /vol1/1000/novels/mocore/novels/<作品ID>/ # project.yaml、stages/、ch
 | WebSocket 升级头 | 按反代工具默认开启即可 | 未来兼容用，当前不影响 |
 
 配好后在 compose 环境变量里加 `MOCORE_PUBLIC_URL=https://你的域名` 并重建容器。
+
+**Lucky / Nginx Proxy Manager 的要点**：反代指向 `http://127.0.0.1:8787`（如果 Lucky/NPM 本身是 Docker 桥接网络，`127.0.0.1` 是容器自己，改用 NAS 局域网 IP 或 `http://172.17.0.1:8787`）；在反代工具里打开 WebSocket 支持；飞牛防火墙只放行反代工具监听的端口；DDNS 可用飞牛自带的 DDNS 设置或 DDNS-GO，证书用 Lucky / NPM 自带 ACME 自动续签（把证书同步到飞牛：系统设置 → 安全性 → 证书，飞牛桌面 HTTPS 也能复用）。
+
+#### 方案 C：没有公网 IP 时的穿透
+
+- **Cloudflare Tunnel**：Docker 跑 `cloudflared`，在 Cloudflare Zero Trust 建 Tunnel 指向 `http://<NAS局域网IP>:8787` 并绑定域名，自带 HTTPS，不用开任何入站端口；国内访问 Cloudflare 边缘速度一般，但日常写作够用。
+- **Lucky 的 STUN 穿透**：Lucky 自带内网穿透功能，可在无公网 IPv4 时配合 STUN 打洞使用（取决于运营商 NAT 类型）。
+- **frp**：一台有公网 IP 的 VPS 做 frps，NAS 上 frpc 把 8787 转出去，再在 VPS 或 Lucky 上加 HTTPS——最可控但要一台 VPS。
+
+> 飞牛社区还有把 Docker 应用「伪装成应用中心应用」走 FN Connect 中转的非官方做法（改应用注册信息），版本升级易失效且非官方支持，不建议生产使用。
 
 ---
 
