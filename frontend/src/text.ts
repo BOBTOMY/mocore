@@ -62,3 +62,12 @@ export function splitForSpeech(text: string, maxLen = 110): string[] {
   }
   return out
 }
+
+/**
+ * 用新文本替换 Markdown 源文的整行区间（0-based，含首尾）。
+ * 供「直接改」原位编辑使用：只改命中块的原始行，其余字节保持不变。
+ */
+export function spliceMarkdownBlock(content: string, startLine: number, endLine: number, text: string): string {
+  const lines = (content || '').split('\n')
+  return [...lines.slice(0, startLine), ...text.split('\n'), ...lines.slice(endLine + 1)].join('\n')
+}

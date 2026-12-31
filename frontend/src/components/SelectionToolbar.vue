@@ -12,6 +12,7 @@ const props = defineProps<{ text: string; pos: SelectionToolbarPos }>()
 const emit = defineEmits<{
   (e: 'press'): void
   (e: 'release'): void
+  (e: 'direct'): void
   (e: 'discuss'): void
   (e: 'rewrite'): void
   (e: 'clear'): void
@@ -36,8 +37,9 @@ const modeClass = computed(() => (props.pos.mobile ? ['mobile', props.pos.below 
       @mousedown.prevent
     >
       <span class="sel-float-count" :title="text.slice(0, 80)">已选 {{ count }} 字</span>
+      <button type="button" class="sel-float-btn primary" @click.stop="emit('direct')">✎ 直接改</button>
       <button type="button" class="sel-float-btn" @click.stop="emit('discuss')">💬 讨论</button>
-      <button type="button" class="sel-float-btn primary" @click.stop="emit('rewrite')">✏️ 改写</button>
+      <button type="button" class="sel-float-btn" @click.stop="emit('rewrite')">✏️ 改写</button>
       <button type="button" class="sel-float-x" title="取消选择" aria-label="取消选择" @click.stop="emit('clear')">✕</button>
     </div>
   </Teleport>
@@ -122,6 +124,11 @@ const modeClass = computed(() => (props.pos.mobile ? ['mobile', props.pos.below 
   .sel-float-btn {
     padding: 6px 9px;
     font-size: 13px;
+  }
+}
+@media (max-width: 380px) {
+  .sel-float-count {
+    display: none;
   }
 }
 </style>

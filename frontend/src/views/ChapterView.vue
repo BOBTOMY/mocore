@@ -30,7 +30,7 @@ import MdView from '../components/MdView.vue'
 import PolishingPanel from '../components/PolishingPanel.vue'
 import SelectionToolbar from '../components/SelectionToolbar.vue'
 import TtsPlayer from '../components/TtsPlayer.vue'
-import { markdownToPlain } from '../text'
+import { markdownToPlain, spliceMarkdownBlock } from '../text'
 import { useSelectionPolish } from '../composables/useSelectionPolish'
 
 const route = useRoute()
@@ -71,6 +71,24 @@ let abortCtrl: AbortController | null = null
 const editing = ref(false)
 const editText = ref('')
 const savingEdit = ref(false)
+const editTextareaEl = ref<HTMLTextAreaElement | null>(null)
+
+/* 正文直接改：段落原位编辑（失焦自动保存 + 6 秒撤销） */
+const mdRef = ref<InstanceType<typeof MdView> | null>(null)
+const directMode = ref(false)
+const directBlockIndex = ref<number | null>(null)
+const inlineSaving = ref(false)
+const inlineError = ref('')
+const directEditing = computed(() => directBlockIndex.value !== null)
+
+interface UndoToast {
+  stage: string
+  before: string
+  message: string
+  loading: boolean
+}
+const undoToast = ref<UndoToast | null>(null)
+let undoToastTimer: number | undefined
 
 /* 手动新增章节（M7）：导入旧稿后接着写，或临时加章 */
 const showAddChapter = ref(false)
@@ -181,11 +199,33 @@ const COMPOSER_PLACEHOLDER: Record<string, string> = {
 }
 
 function flash(msg: string, bad = false) {
+  if (msg) dismissUndoToast()
   toast.value = msg
   toastBad.value = bad
   window.setTimeout(() => {
     if (toast.value === msg) toast.value = ''
   }, 2600)
+}
+
+function dismissUndoToast() {
+  if (undoToastTimer) window.clearTimeout(undoToastTimer)
+  undoToastTimer = undefined
+  undoToast.value = null
+}
+
+function showUndoToast(stage: string, before: string, updated: Artifact) {
+  dismissUndoToast()
+  const gateWarn = updated.status === 'blocked' || (updated.status === 'confirmed' && !!updated.gate && updated.gate.ok === false)
+  undoToast.value = {
+    stage,
+    before,
+    message: gateWarn ? '已保存修改 · 门控有未通过项' : '已保存修改',
+    loading: false,
+  }
+  undoToastTimer = window.setTimeout(() => {
+    undoToast.value = null
+    undoToastTimer = undefined
+  }, 6000)
 }
 
 function providerById(id?: string | null): Provider | null {
@@ -307,6 +347,8 @@ function resetTransient() {
   thinkingChars.value = 0
   editing.value = false
   editText.value = ''
+  resetDirectEditState()
+  dismissUndoToast()
 }
 
 function selectStage(s: ChapterStageInfo) {
@@ -319,6 +361,8 @@ function selectStage(s: ChapterStageInfo) {
   revision.value = ''
   streamError.value = null
   cancelEdit()
+  resetDirectEditState()
+  dismissUndoToast()
 }
 
 function selectChapter(no: number) {
@@ -408,6 +452,8 @@ async function generate(stage: string, action: 'next' | 'revise', message = '') 
   revision.value = ''
   expanded.value = false
   cancelEdit()
+  resetDirectEditState()
+  dismissUndoToast()
   const ctrl = new AbortController()
   abortCtrl = ctrl
   try {
@@ -456,6 +502,8 @@ async function confirmStage(stage: string) {
     expanded.value = false
     revision.value = ''
     cancelEdit()
+    resetDirectEditState()
+    dismissUndoToast()
     await loadChapters()
     if (res.chapter.current_stage === 'done') flash(`第 ${chapterNo.value} 章已定稿 ✓`)
     else flash(`已确认「${res.artifact.title}」，已推进到下一步`)
@@ -501,7 +549,13 @@ function submitRevision(stage: string) {
 
 function startEdit() {
   const art = selectedArtifact.value
-  if (!art?.content) return
+  if (!art?.content || directEditing.value) return
+  resetDirectEditState()
+  dismissUndoToast()
+  closePolish()
+  clearSel()
+  ttsOn.value = false
+  if (selectedInfo.value?.status === 'confirmed') expanded.value = true
   editText.value = art.content
   editing.value = true
 }
@@ -509,6 +563,181 @@ function startEdit() {
 function cancelEdit() {
   editing.value = false
   editText.value = ''
+}
+
+/* ------------------------------------------------------------ 正文直接改 */
+
+function ensureCanDirectEdit(): boolean {
+  if (generatingStage.value || isStreaming.value) {
+    flash('正在生成中，请稍候', true)
+    return false
+  }
+  if (pendingCount.value > 0) {
+    flash('当前产物还有未应用的 AI 修改清单，请先应用或清空后再直接改', true)
+    return false
+  }
+  return true
+}
+
+function resetDirectEditState() {
+  directMode.value = false
+  directBlockIndex.value = null
+  inlineError.value = ''
+}
+
+function exitDirectMode() {
+  if (directEditing.value || inlineSaving.value) return
+  resetDirectEditState()
+}
+
+function toggleDirectMode() {
+  if (directEditing.value || inlineSaving.value || editing.value) return
+  if (directMode.value) {
+    exitDirectMode()
+    return
+  }
+  if (!selectedArtifact.value?.content || selectedArtifact.value.error) return
+  if (!ensureCanDirectEdit()) return
+  if (selectedInfo.value?.status === 'confirmed') expanded.value = true
+  directMode.value = true
+  inlineError.value = ''
+  closePolish()
+  clearSel()
+  ttsOn.value = false
+  dismissUndoToast()
+}
+
+function onTogglePolishPanel() {
+  if (directEditing.value) return
+  resetDirectEditState()
+  togglePolishPanel()
+}
+
+function onInlineEditIndex(v: number | null) {
+  if (v === null) {
+    directBlockIndex.value = null
+    inlineError.value = ''
+    return
+  }
+  if (directBlockIndex.value !== null) return
+  if (!ensureCanDirectEdit()) return
+  directBlockIndex.value = v
+  inlineError.value = ''
+  closePolish()
+  clearSel()
+  ttsOn.value = false
+  dismissUndoToast()
+}
+
+function onInlineCancel() {
+  directBlockIndex.value = null
+  inlineError.value = ''
+}
+
+function directEditFromBar() {
+  if (!selectedArtifact.value || !selectedInfo.value) return
+  if (!ensureCanDirectEdit()) return
+  const text = selText.value
+  if (!text) return
+  if (!directMode.value) {
+    if (selectedInfo.value.status === 'confirmed') expanded.value = true
+    directMode.value = true
+  }
+  const started = mdRef.value?.beginDirectEditFromSelection(text) ?? false
+  if (started) {
+    clearSel()
+    return
+  }
+  // 跨多段 / 标题表格等不可原位编辑：退化为编辑全文，并尽量定位到原选区
+  openFullEditAtSelection(text)
+}
+
+function openFullEditAtSelection(text: string) {
+  clearSel()
+  resetDirectEditState()
+  closePolish()
+  ttsOn.value = false
+  dismissUndoToast()
+  const art = selectedArtifact.value
+  if (!art?.content) return
+  if (selectedInfo.value?.status === 'confirmed') expanded.value = true
+  editText.value = art.content
+  editing.value = true
+  nextTick(() => {
+    const ta = editTextareaEl.value
+    if (!ta) return
+    ta.focus()
+    const pos = editText.value.indexOf(text)
+    if (pos >= 0) {
+      ta.setSelectionRange(pos, pos + text.length)
+      const beforeLines = editText.value.slice(0, pos).split('\n').length - 1
+      ta.scrollTop = Math.max(0, beforeLines * 24 - 80)
+    } else {
+      ta.setSelectionRange(0, 0)
+    }
+  })
+}
+
+async function onInlineCommit(payload: { startLine: number; endLine: number; text: string }) {
+  const art = selectedArtifact.value
+  const stage = selected.value
+  if (!art?.content || inlineSaving.value) return
+  if (generatingStage.value) {
+    inlineError.value = '正在生成中，请稍后再保存'
+    return
+  }
+  const before = art.content
+  const newContent = spliceMarkdownBlock(before, payload.startLine, payload.endLine, payload.text)
+  if (newContent === before) {
+    onInlineCancel()
+    return
+  }
+  if (!newContent.trim()) {
+    inlineError.value = '正文不能为空'
+    return
+  }
+  inlineSaving.value = true
+  inlineError.value = ''
+  try {
+    const updated = await api<Artifact>(`/projects/${projectId.value}/chapters/${chapterNo.value}/stages/${stage}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content: newContent, rev: art.rev }),
+    })
+    directBlockIndex.value = null
+    showUndoToast(stage, before, updated)
+    await refreshAll()
+  } catch (e) {
+    // 保存失败保留编辑框内容与旧 rev：网络错误可直接重试，版本冲突可先复制再刷新
+    inlineError.value = (e as Error).message || '保存失败，请重试'
+  } finally {
+    inlineSaving.value = false
+  }
+}
+
+async function undoLastEdit() {
+  const u = undoToast.value
+  if (!u || u.loading) return
+  const art = selectedArtifact.value
+  if (!art || selected.value !== u.stage) {
+    dismissUndoToast()
+    return
+  }
+  u.loading = true
+  const { stage, before } = u
+  try {
+    const updated = await api<Artifact>(`/projects/${projectId.value}/chapters/${chapterNo.value}/stages/${stage}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content: before, rev: art.rev }),
+    })
+    dismissUndoToast()
+    onInlineCancel()
+    await refreshAll()
+    flash(`已撤销修改，当前为第 ${updated.rev} 版`)
+  } catch (e) {
+    u.loading = false
+    flash((e as Error).message, true)
+    await refreshAll()
+  }
 }
 
 async function saveEdit(stage: string) {
@@ -527,7 +756,16 @@ async function saveEdit(stage: string) {
     editing.value = false
     editText.value = ''
     await refreshAll()
-    flash(updated.status === 'blocked' ? '已保存，但门控仍未通过，请继续补齐缺项' : '已保存修改，门控已重新检查', updated.status === 'blocked')
+    const blocked = updated.status === 'blocked'
+    const gateWarn = !!updated.gate && !updated.gate.ok
+    flash(
+      blocked
+        ? '已保存，但门控仍未通过，请继续补齐缺项'
+        : gateWarn
+          ? '已保存修改（已确认状态保留）；门控有提示，详见卡片'
+          : '已保存修改，门控已重新检查',
+      blocked,
+    )
   } catch (e) {
     flash((e as Error).message, true)
     await refreshAll()
@@ -597,6 +835,8 @@ async function rejectLedger(kind: LedgerKind, item: LedgerEntry) {
 
 function openPolishFromBar(mode: 'discuss' | 'rewrite') {
   if (!selectedArtifact.value) return
+  if (directEditing.value) return
+  resetDirectEditState()
   const changed = openPolish(mode)
   if (changed) flash('已切换到新选区，上一段的讨论与未采用改写已清空（修改清单不受影响）')
 }
@@ -639,7 +879,7 @@ async function toggleTts() {
     ttsOn.value = false
     return
   }
-  if (!selectedArtifact.value?.content || generatingStage.value || editing.value) return
+  if (!selectedArtifact.value?.content || generatingStage.value || editing.value || directEditing.value) return
   ttsOn.value = true
   await nextTick()
   ttsRef.value?.start()
@@ -667,6 +907,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   ttsOn.value = false
+  if (undoToastTimer) window.clearTimeout(undoToastTimer)
 })
 watch(
   () => route.params.no,
@@ -675,6 +916,8 @@ watch(
       clearSel()
       closePolish()
       ttsOn.value = false
+      resetDirectEditState()
+      dismissUndoToast()
       load()
     }
   },
@@ -683,6 +926,8 @@ watch(selected, () => {
   clearSel()
   closePolish()
   ttsOn.value = false
+  resetDirectEditState()
+  dismissUndoToast()
 })
 </script>
 
@@ -891,8 +1136,8 @@ watch(selected, () => {
                 <div class="ga-title">⛔ G08 熔断 · 同一门控连续 3 次未通过</div>
                 <div class="ga-body">{{ fuseMessage(selectedInfo) }}</div>
                 <div class="ga-actions">
-                  <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage || savingEdit" @click="startEdit">手动编辑补齐</button>
-                  <span class="ga-tip">补齐后保存（通过门控）即可解除熔断；也可以回工作台检查模型与锚点</span>
+                  <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage || savingEdit || directEditing" @click="startEdit">编辑全文补齐</button>
+                  <span class="ga-tip">补齐后保存（通过门控）即可解除熔断；也可以点「✎ 直接改」原地改一段</span>
                 </div>
               </div>
 
@@ -902,8 +1147,8 @@ watch(selected, () => {
                 <div class="ga-body">{{ selectedInfo.gate.message }}</div>
                 <div class="ga-actions">
                   <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage" @click="generate(selectedInfo.stage, 'next')">重新生成</button>
-                  <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage" @click="startEdit">手动编辑补齐</button>
-                  <span class="ga-tip">或在下面写修改意见，让模型补齐</span>
+                  <button class="btn btn-ghost btn-sm" :disabled="!!generatingStage || directEditing" @click="startEdit">编辑全文补齐</button>
+                  <span class="ga-tip">或点「✎ 直接改」原地改一段，也可以在下面写修改意见让模型补齐</span>
                 </div>
               </div>
 
@@ -961,9 +1206,18 @@ watch(selected, () => {
                     <template v-if="selectedInfo.updated_at"> · {{ fmtDateTime(selectedInfo.updated_at) }}</template>
                   </span>
                   <button
+                    class="btn btn-ghost btn-sm direct-trigger"
+                    :class="{ on: directMode }"
+                    :disabled="!!generatingStage || editing || directEditing"
+                    :title="directMode ? '退出直接改模式' : '直接改：点任意段落原地编辑，不调用模型'"
+                    @click="toggleDirectMode"
+                  >
+                    {{ directMode ? '✓ 退出直改' : '✎ 直接改' }}
+                  </button>
+                  <button
                     class="btn btn-ghost btn-sm tts-trigger"
                     :class="{ on: ttsOn }"
-                    :disabled="!!generatingStage || editing"
+                    :disabled="!!generatingStage || editing || directEditing"
                     :title="ttsOn ? '关闭朗读' : '用浏览器语音朗读当前正文（不消耗模型额度）'"
                     @click="toggleTts"
                   >
@@ -972,16 +1226,27 @@ watch(selected, () => {
                   <button
                     class="btn btn-ghost btn-sm polish-trigger"
                     :class="{ on: polish.open }"
-                    :disabled="!!generatingStage || editing"
+                    :disabled="!!generatingStage || editing || directEditing"
                     :title="polish.open ? '收起局部打磨面板' : '打开局部打磨面板：讨论 / 改写 / 修改清单'"
-                    @click="togglePolishPanel"
+                    @click="onTogglePolishPanel"
                   >
                     ✎ 局部打磨<span v-if="pendingCount" class="polish-count">{{ pendingCount }}</span>
                   </button>
                 </div>
 
-                <template v-if="editing && selectedInfo.status !== 'confirmed'">
-                  <textarea v-model="editText" class="textarea edit-area" rows="18" spellcheck="false" aria-label="编辑环节产物"></textarea>
+                <div v-if="selectedInfo.status === 'confirmed' && selectedInfo.gate && !selectedInfo.gate.ok" class="gate-alert soft inline">
+                  <div class="ga-title">⚠ {{ selectedInfo.gate.id }} {{ selectedInfo.gate.name }}（仅提示，已保留确认状态）</div>
+                  <div class="ga-body">{{ selectedInfo.gate.message }}</div>
+                </div>
+
+                <div v-if="directMode && !editing" class="direct-bar">
+                  <span v-if="directEditing">正在编辑段落 · 失焦或 ⌘/Ctrl+Enter 保存，Esc 取消</span>
+                  <span v-else>直改模式：点任意段落原地修改，改完自动保存（不调用模型）</span>
+                  <button v-if="!directEditing" type="button" class="btn btn-text btn-sm" @click="exitDirectMode">退出</button>
+                </div>
+
+                <template v-if="editing">
+                  <textarea ref="editTextareaEl" v-model="editText" class="textarea edit-area" rows="18" spellcheck="false" aria-label="编辑环节产物"></textarea>
                   <div class="card-foot">
                     <button class="btn btn-primary btn-sm" :disabled="savingEdit || !editText.trim()" @click="saveEdit(selectedInfo.stage)">
                       {{ savingEdit ? '保存中…' : '保存修改' }}
@@ -996,19 +1261,30 @@ watch(selected, () => {
                     class="card-content"
                     :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }"
                   >
-                    <MdView :content="selectedInfo.content || ''" />
+                    <MdView
+                      ref="mdRef"
+                      :content="selectedInfo.content || ''"
+                      :editable="directMode"
+                      :edit-index="directBlockIndex"
+                      :saving="inlineSaving"
+                      :error="inlineError"
+                      @update:edit-index="onInlineEditIndex"
+                      @commit="onInlineCommit"
+                      @cancel="onInlineCancel"
+                    />
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && !expanded" class="collapse-bar">
                     <button class="btn btn-text btn-sm" @click="expanded = true">展开全文 ↓</button>
                   </div>
                   <div
-                    v-if="!selText && (selectedInfo.status === 'awaiting_confirm' || (selectedInfo.status === 'confirmed' && expanded))"
+                    v-if="!directMode && !selText && (selectedInfo.status === 'awaiting_confirm' || (selectedInfo.status === 'confirmed' && expanded))"
                     class="sel-tip"
                   >
-                    ✂ 选中正文里的任意一段，可以只讨论或局部改写；多处修改攒进「修改清单」一次应用
+                    ✂ 选中正文里的任意一段，可以讨论、局部改写或直接改；直接改不调用模型
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && expanded" class="card-foot">
                     <button class="btn btn-text btn-sm" @click="expanded = false">收起 ↑</button>
+                    <button class="btn btn-text btn-sm edit-link" :disabled="!!generatingStage || directEditing" @click="startEdit">✎ 编辑全文</button>
                     <template v-if="selectedInfo.stage === 'finalize'">
                       <button class="btn btn-ghost btn-sm" :disabled="exporting" @click="exportChapter('txt')">导出本章 TXT</button>
                       <button class="btn btn-ghost btn-sm" :disabled="exporting" @click="exportChapter('md')">导出本章 MD</button>
@@ -1016,18 +1292,18 @@ watch(selected, () => {
                   </div>
 
                   <div v-if="selectedInfo.status === 'awaiting_confirm'" class="card-foot">
-                    <button class="btn btn-primary" :disabled="confirming || !!generatingStage" @click="confirmStage(selectedInfo.stage)">
+                    <button class="btn btn-primary" :disabled="confirming || !!generatingStage || directEditing" @click="confirmStage(selectedInfo.stage)">
                       {{ confirming ? '确认中…' : '确认并继续 →' }}
                     </button>
-                    <button class="btn btn-ghost" :disabled="!!generatingStage" @click="focusComposer">提修改意见</button>
-                    <button class="btn btn-text btn-sm edit-link" :disabled="!!generatingStage" @click="startEdit">✎ 手动编辑</button>
+                    <button class="btn btn-ghost" :disabled="!!generatingStage || directEditing" @click="focusComposer">提修改意见</button>
+                    <button class="btn btn-text btn-sm edit-link" :disabled="!!generatingStage || directEditing" @click="startEdit">✎ 编辑全文</button>
                     <span class="foot-hint">{{ nextHint(selectedInfo.stage) }}</span>
                   </div>
                 </template>
               </section>
 
               <!-- 修改意见输入（熔断时不可再生成） -->
-              <section v-if="selectedInfo.status !== 'confirmed' && selectedInfo.status !== 'needs_human' && !isStreaming && !editing" class="composer">
+              <section v-if="selectedInfo.status !== 'confirmed' && selectedInfo.status !== 'needs_human' && !isStreaming && !editing && !directEditing" class="composer">
                 <textarea
                   ref="composerEl"
                   v-model="revision"
@@ -1236,18 +1512,25 @@ watch(selected, () => {
     />
 
     <SelectionToolbar
-      v-if="selText && selPos && selectedArtifact && selectedInfo && !editing && !isStreaming"
+      v-if="selText && selPos && selectedArtifact && selectedInfo && !editing && !isStreaming && !directEditing"
       :text="selText"
       :pos="selPos"
       @press="beginToolbarPress"
       @release="endToolbarPress"
+      @direct="directEditFromBar"
       @discuss="openPolishFromBar('discuss')"
       @rewrite="openPolishFromBar('rewrite')"
       @clear="clearSel"
     />
 
     <transition name="fade">
-      <div v-if="toast" class="toast" :class="{ bad: toastBad }">{{ toast }}</div>
+      <div v-if="undoToast" class="toast undo-toast" role="status">
+        <span>{{ undoToast.message }}</span>
+        <button type="button" class="undo-btn" :disabled="undoToast.loading" @click="undoLastEdit">
+          {{ undoToast.loading ? '撤销中…' : '撤销' }}
+        </button>
+      </div>
+      <div v-else-if="toast" class="toast" :class="{ bad: toastBad }">{{ toast }}</div>
     </transition>
   </div>
 </template>
@@ -2115,6 +2398,49 @@ watch(selected, () => {
 }
 .toast.bad {
   background: var(--danger);
+}
+.toast.undo-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  border-radius: 12px;
+}
+.undo-btn {
+  border: 1px solid rgba(246, 239, 224, 0.42);
+  background: transparent;
+  color: #f6efe0;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.undo-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+.undo-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.direct-trigger.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.direct-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0 4px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 @media (max-width: 1279px) {

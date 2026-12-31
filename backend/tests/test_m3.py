@@ -320,6 +320,24 @@ def test_m3_chapter_pipeline(client, monkeypatch):
     assert item1["done"] is True and item1["stage"] == "done" and item1["final_word_count"] == final_art["word_count"]
     assert item1["statuses"] == {"chapter_frame": "confirmed", "draft": "confirmed", "review": "confirmed", "finalize": "confirmed"}
 
+    # 4.1 已确认产物也允许直接改：保持 confirmed，门控只提示不回退；撤销再改回同样产生新 rev
+    r = c.put(
+        f"/api/projects/{pid}/chapters/1/stages/finalize",
+        json={"content": "# 第 1 章 碎玉牌\n\n定稿改成一小段。", "rev": final_art["rev"]},
+    )
+    assert r.status_code == 200, r.text
+    edited = r.json()
+    assert edited["status"] == "confirmed" and edited["rev"] == final_art["rev"] + 1
+    assert edited["gate"]["id"] == "G11" and edited["gate"]["ok"] is False
+    r = c.put(
+        f"/api/projects/{pid}/chapters/1/stages/finalize",
+        json={"content": final_art["content"], "rev": edited["rev"]},
+    )
+    assert r.status_code == 200, r.text
+    restored = r.json()
+    assert restored["status"] == "confirmed" and restored["rev"] == edited["rev"] + 1
+    assert restored["gate"]["ok"] is True
+
     # 5) 第 2 章：G08 熔断 —— 同章同闸连续 3 次失败 → needs_human，第 4 次直接 409
     for i in (1, 2, 3):
         events = _ch_generate(c, pid, 2, "chapter_frame", script, FRAME_THIN)
