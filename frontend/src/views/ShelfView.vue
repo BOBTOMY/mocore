@@ -133,6 +133,7 @@ onMounted(loadAll)
       <span class="tb-title">我的书稿库</span>
       <div class="spacer"></div>
 
+      <router-link to="/settings/rules" class="tb-link">规则包</router-link>
       <router-link to="/settings/models" class="tb-link">模型服务</router-link>
       <button class="storage-pill" :title="storage?.books_dir || ''" @click="showStorage = true">
         <span class="dot" :class="{ bad: storage && !storage.writable }"></span>

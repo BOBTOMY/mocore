@@ -58,11 +58,17 @@ export interface StorageInfo {
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    credentials: 'same-origin',
-    ...options,
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-  })
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      credentials: 'same-origin',
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    })
+  } catch {
+    // 断网 / 服务未启动 / 浏览器离线时给出可读提示，而不是裸的 Failed to fetch
+    throw new ApiError(0, '无法连接墨核服务：请检查网络，或确认服务正在运行')
+  }
   if (res.status === 204) return undefined as T
   const text = await res.text()
   let data: any = null
@@ -409,4 +415,54 @@ export interface LedgerExtractResult {
   created: Record<LedgerKind, number>
   ledger: ChapterLedger
   summary: LedgerSummary
+}
+
+/* ------------------------------------------------------------ 规则包（M6） */
+export interface RuleInfo {
+  name: string
+  stage: string
+  stage_label: string
+  line: string
+  line_label: string
+  title: string
+  edited: boolean
+  size: number
+  updated_at: string | null
+}
+
+export interface RuleListResult {
+  items: RuleInfo[]
+  custom_dir: string
+  edited_count: number
+  stage_labels: Record<string, string>
+}
+
+export interface RuleDetail extends RuleInfo {
+  content: string
+  builtin_content: string
+  builtin_title: string
+  max_chars: number
+}
+
+/* ------------------------------------------------------------ 快照备份（M6） */
+export interface SnapshotInfo {
+  id: string
+  file: string
+  created_at: string
+  note: string
+  size: number
+  files: number
+  chapter_count: number
+  word_count: number
+  exists?: boolean
+}
+
+export interface SnapshotListResult {
+  items: SnapshotInfo[]
+  max: number
+}
+
+export interface SnapshotRestoreResult {
+  snapshot: SnapshotInfo
+  project: Project
 }

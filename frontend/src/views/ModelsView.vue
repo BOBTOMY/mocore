@@ -268,6 +268,7 @@ onMounted(loadAll)
       <span class="tb-sep">/</span>
       <span class="tb-title">设置 · 模型服务</span>
       <div class="spacer"></div>
+      <router-link to="/settings/rules" class="btn btn-text btn-sm">规则包</router-link>
       <router-link to="/" class="btn btn-text btn-sm">← 返回书架</router-link>
     </header>
 

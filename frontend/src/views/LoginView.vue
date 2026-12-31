@@ -10,6 +10,21 @@ const username = ref('')
 const password = ref('')
 const error = ref('')
 const submitting = ref(false)
+const retrying = ref(false)
+
+async function retry() {
+  if (retrying.value) return
+  retrying.value = true
+  try {
+    await auth.refresh()
+    if (!auth.offline) {
+      if (auth.user) router.replace({ name: 'shelf' })
+      else if (!auth.initialized) router.replace({ name: 'setup' })
+    }
+  } finally {
+    retrying.value = false
+  }
+}
 
 async function submit() {
   error.value = ''
@@ -39,6 +54,13 @@ async function submit() {
 
       <h1 class="title">欢迎回来</h1>
       <p class="lead">登录后继续写你的故事。</p>
+
+      <div v-if="auth.offline" class="offline-box">
+        <p>当前处于离线状态：页面壳已缓存，但登录与书稿数据需要连上墨核服务后再操作。</p>
+        <button class="btn btn-ghost btn-sm" type="button" :disabled="retrying" @click="retry">
+          {{ retrying ? '连接中…' : '重试连接' }}
+        </button>
+      </div>
 
       <form @submit.prevent="submit">
         <label class="field-label" for="login-username">用户名</label>
@@ -104,6 +126,19 @@ async function submit() {
   height: 42px;
   margin-top: 22px;
   font-size: 14px;
+}
+.offline-box {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--gold-soft);
+  border-left: 3px solid var(--gold);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+.offline-box p {
+  margin: 0 0 8px;
 }
 .foot-note {
   margin: 16px 0 0;

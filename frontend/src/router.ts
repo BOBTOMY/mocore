@@ -7,6 +7,8 @@ import WorkspaceView from './views/WorkspaceView.vue'
 import ChapterView from './views/ChapterView.vue'
 import LedgerView from './views/LedgerView.vue'
 import ModelsView from './views/ModelsView.vue'
+import RulesView from './views/RulesView.vue'
+import SnapshotsView from './views/SnapshotsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -17,7 +19,9 @@ const router = createRouter({
     { path: '/projects/:id/workspace', name: 'workspace', component: WorkspaceView },
     { path: '/projects/:id/chapters/:no', name: 'chapter', component: ChapterView },
     { path: '/projects/:id/ledger', name: 'ledger', component: LedgerView },
+    { path: '/projects/:id/snapshots', name: 'snapshots', component: SnapshotsView },
     { path: '/settings/models', name: 'models', component: ModelsView },
+    { path: '/settings/rules', name: 'rules', component: RulesView },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
   scrollBehavior() {
@@ -29,6 +33,10 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
   if (!auth.ready) await auth.refresh()
 
+  if (auth.offline) {
+    // 离线：只展示缓存的页面壳，停在登录页并提示恢复连接
+    return to.name === 'login' ? true : { name: 'login' }
+  }
   if (!auth.initialized) {
     return to.name === 'setup' ? true : { name: 'setup' }
   }

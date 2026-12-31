@@ -6,21 +6,29 @@ export const useAuthStore = defineStore('auth', {
     user: null as User | null,
     initialized: null as boolean | null,
     ready: false,
+    /** 连不上后端（断网 / 服务未启动）：PWA 壳可离线打开，但登录与书稿必须先恢复连接 */
+    offline: false,
   }),
   actions: {
     async refresh() {
-      const status = await api<{ initialized: boolean }>('/setup/status')
-      this.initialized = status.initialized
-      if (status.initialized) {
-        try {
-          this.user = await api<User>('/auth/me')
-        } catch {
+      try {
+        const status = await api<{ initialized: boolean }>('/setup/status')
+        this.initialized = status.initialized
+        if (status.initialized) {
+          try {
+            this.user = await api<User>('/auth/me')
+          } catch {
+            this.user = null
+          }
+        } else {
           this.user = null
         }
-      } else {
-        this.user = null
+        this.offline = false
+      } catch {
+        this.offline = true
+      } finally {
+        this.ready = true
       }
-      this.ready = true
     },
     async login(username: string, password: string) {
       this.user = await api<User>('/auth/login', {

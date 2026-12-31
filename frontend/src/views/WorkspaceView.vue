@@ -446,6 +446,7 @@ onMounted(load)
         <span class="tag" :class="lineMeta.cls">{{ lineMeta.name }}</span>
       </template>
       <div class="spacer"></div>
+      <router-link :to="{ name: 'snapshots', params: { id: projectId } }" class="btn btn-ghost btn-sm">快照</router-link>
       <button
         class="btn btn-ghost btn-sm"
         :disabled="!project?.chapter_count || exporting"
