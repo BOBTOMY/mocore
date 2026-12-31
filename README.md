@@ -7,6 +7,8 @@
 模型 API 完全自选（OpenAI 兼容 / Anthropic / Ollama 本地），不绑定任何云服务。
 
 > 当前状态：**v1.0 已齐（M0–M7）：M0 骨架 + M1 模型与流水线底座 + M2 开书五环节 + M3 章节四环节 + M4 四本账（记忆库）+ M5 门控收尾与导出 + M6 规则包可编辑 / 快照备份 / PWA + M7 一键推进 / TXT 旧稿导入 / 手动新增章节**——模型服务（服务商增删改查、Key 加密、连通性测试与模型发现、任务路由）、模型网关（OpenAI 兼容 / Anthropic / Ollama 流式）、五个开书环节（构思 → 深化构思 → 人物种子 → 分卷架构 → 章目录）、章节四环节（章框架 → 初稿 → 审查 → 定稿，逐章推进 + 章节工作区）、门控 G01–G11 全部落地（含 G07 结构废片、G10 人名一致软提示）、四类锚点锁定、四本账（人物 / 事实 / 伏笔 / 摘要）的定稿归纳 → 待确认 → 确认 / 驳回 → 注入后续章节上下文与记忆库页面，全书 / 单章 TXT、单章 Markdown 导出，内置规则包可在界面逐份改写（写入数据目录覆盖同名内置），作品级 zip 快照可随时创建 / 恢复 / 删除，以及可「添加到主屏幕」的 PWA（离线只缓存前端壳，接口与书稿永远直连你的 NAS）；一键推进（单步 / 自动确认连续写到指定章数，遇门控拦截 / 熔断 / 出错自动暂停）与 TXT 旧稿导入（按「第 N 章」自动切章作为新书续写，可手动新增章节接着写）——v1.0 的完整闭环已走通。
+>
+> **v1.1 起（M8 已落地）**：局部打磨（选中正文任意一段 → 与模型讨论 / 只改写这一段 → 原文对照 → 只替换这一处，版本号 +1 并重过门控；讨论走「审查」路由、改写走「定稿」路由）+ 章节工作区「🔊 朗读」（浏览器内置 Web Speech API，不消耗模型额度）。
 
 ## 能做什么
 
@@ -17,6 +19,8 @@
 - **程序门控**：G01–G11（初稿前置硬门、错章、空壳框架、薄章、熔断、钩子重复……）
 - **模型路由**：首次启动预置 DeepSeek（Key 自填）为默认路由，可按任务换成任意模型或本地 Ollama
 - **NAS 优先**：单容器 + 单数据卷 `/data`，`docker compose up -d` 一条命令；书稿目录默认 `/data/novels`
+- **局部打磨**：选中正文一段即可「讨论」或「局部改写」，只替换这一处并重过门控
+- **语音朗读**：章节工作区一键朗读当前产物（浏览器内置语音，不耗 token；音色随设备）
 
 ## 文档
 
@@ -137,6 +141,17 @@
 | 手动新增章节 | `POST /api/projects/{id}/chapters` body `{title, point?, hook?}` → 201 `{item, chapters}`：要求「章目录」已确认（否则 409）；标题去 `｜` 与换行后 1–60 字（否则 422），新章号 = 当前最大章号 + 1，卷号沿用最后一章；追加进章节索引并在 `05-plan-chapters.md` 末尾追加「第 N 章 标题｜看点｜钩子」一行（不改章目录状态与版本号）。章节页左栏「章节目录」右侧「＋ 新增章节」弹窗（标题 / 本章看点 / 章末钩子），新增后自动跳到新章的章框架页——导入旧稿后可「导入 → 新增一章 → 一键推进 / 逐环节续写」 |
 | 导入 / 已完成态界面 | 导入作品或已确认但没有产物文件的环节（导入跳过的构思 ~ 分卷架构）：工作台与章节页显示「已随旧稿导入跳过」卡片并引导查看定稿 / 进入章节工作区，不再提供「重新生成」；已确认环节的「开始〈环节〉」按钮统一置灰；章节目录卡片在全部定稿时显示「全书 N 章已全部定稿 ✓」并提示可导出全书或新增章节继续写 |
 
+### M8 局部打磨与语音朗读
+
+| 模块 | 说明 |
+|---|---|
+| 局部讨论 / 改写（服务） | `app/services/polish.py` + `app/api/polish.py`，前缀 `/api/projects/{id}/polish`。`POST /discuss`（SSE 多轮，body `{target, stage, chapter_no?, selected_text, messages}`）、`POST /rewrite`（SSE，body `{target, stage, chapter_no?, selected_text, instruction, reference?}`，只输出替换片段并清理代码围栏 /「改写后：」前缀）、`POST /apply`（body `{target, stage, chapter_no?, selected_text, revised_text, base_rev?}` → `{artifact, replaced}`）。`target=stage` 覆盖开书五环节产物，`target=chapter` 覆盖章节四环节产物。讨论 / 改写只读不落盘；应用才写盘 |
+| 选区定位与回写 | 先把 Markdown 压成「渲染后文本 + 原文下标映射」（去 `**`、标题、列表、引用、代码围栏标记，链接留文字，表格转空格），把渲染文本里的选区反查回原文区间（精确子串 → 归一后匹配 → 去空白匹配）；边界切在成对标记中间时自动扩到整对标记；定位失败 422 提示重新选择。`apply` 校验 `base_rev`（过期 409），只替换 `[start:end)`，复用 `save_manual_edit`：版本号 +1、重过门控、`edited: manual`；已确认产物保持已确认，待确认 / 被拦截产物按门控结果转 `awaiting_confirm` / `blocked` |
+| 路由与用量 | 不新增任务路由（仍 10 条）：讨论复用「审查」`review`，改写复用「定稿」`finalize`；温度 0.7 / 0.8，`max_tokens` 取模型上限与 8192 的较小值；思考模式按该路由配置生效；每次调用追加 `.mocore/usage.jsonl`（`action: polish_discuss / polish_rewrite`，章节带 `chapter`） |
+| 局部打磨抽屉 | `components/SelectionPolishDrawer.vue`（桌面右侧抽屉 / 手机底部抽屉）：选中片段摘要与字数；「💬 讨论」多轮流式问答（可停止、「按这条建议改写 →」带入）；「✏️ 局部改写」要求 + 6 个快捷 chips + 流式生成 + 原文 / 改写对照（划掉原文、绿框改写、字数对比）+「✓ 应用到正文（第 N 版 → 第 N+1 版）」/ 重新生成；底部提示「点『应用』前不会改动正文」。应用后工作台 / 章节页自动刷新并 toast 新版本号 |
+| 选区入口 | 工作台与章节页的产物正文监听 `selectionchange`（限定正文容器内、≥2 字）→ 出现 `.sel-bar`：「已选 N 字 + 💬 讨论 + ✏️ 局部改写 + ✕」；未选中且待确认 / 已确认展开时显示提示「✂ 选中正文里的任意一段，可以只讨论或局部改写这一段」 |
+| 语音朗读 | `components/TtsPlayer.vue` + `src/text.ts`：纯前端调用 `window.speechSynthesis`（Web Speech API），不调用模型、不上传正文；`markdownToPlain()` 去 Markdown 标记，`splitForSpeech()` 按段落 → 句 → 逗号切 ≤110 字朗读块（规避 Chrome 长句截断）；固定底部播放条（当前文本 / 第几块·共几块 / ⏮ ▶⏸ ⏭ ⏹ / 语速 0.8–1.8× / 中文音色下拉 / 关闭）；语速与音色存 `localStorage`，切换环节 / 章节自动停止；不支持的环境显示降级提示。入口：章节工作区产物卡头「🔊 朗读 / 🔇 关闭朗读」（读者可听章框架 / 初稿 / 审查 / 定稿） |
+
 接口（均在 `/api` 下，交互文档：`http://localhost:8787/api/docs`）：
 
 - 基础：`GET /api/health` · `GET /api/setup/status` · `GET /api/meta`
@@ -152,6 +167,7 @@
 - 快照：`GET /api/projects/{id}/snapshots` · `POST /api/projects/{id}/snapshots` · `POST /api/projects/{id}/snapshots/{snap_id}/restore` · `DELETE /api/projects/{id}/snapshots/{snap_id}`
 - 一键推进：`GET /api/projects/{id}/auto/next`（下一步与是否已全部定稿）· `POST /api/projects/{id}/auto/advance`（SSE 流式；`{auto_confirm?: false, max_chapters?: 1}`）
 - 旧稿导入：`POST /api/projects/import-txt/preview`（预览切章结果）· `POST /api/projects/import-txt`（导入为新作品）
+- 局部打磨：`POST /api/projects/{id}/polish/discuss`（SSE 讨论：`{target, stage, chapter_no?, selected_text, messages}`）· `POST /api/projects/{id}/polish/rewrite`（SSE 局部改写：`{target, stage, chapter_no?, selected_text, instruction, reference?}`）· `POST /api/projects/{id}/polish/apply`（只替换选中的这一处：`{target, stage, chapter_no?, selected_text, revised_text, base_rev?}`）
 
 ## 快速开始（Docker / NAS）
 
@@ -200,20 +216,20 @@ npm run dev          # http://localhost:5173
 │   │   ├── main.py         # 入口：/api 路由、静态托管、SPA 回退
 │   │   ├── core/           # config.py（数据目录/书稿目录）、security.py（哈希/会话）、crypto.py（Key 加解密）
 │   │   ├── db.py / deps.py # SQLite（users、sessions）与鉴权依赖
-│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / ledger / export / rules / snapshots / auto / importer / meta
+│   │   ├── api/            # auth / projects / settings / models / pipeline / chapters / ledger / export / rules / snapshots / auto / importer / polish / meta
 │   │   ├── rules/builtin/  # 内置规则包：idea_* / concept_* / character_seed_* / plan_volumes_* / plan_chapters_* / chapter_frame_* / draft_* / review_* / finalize_common / summary_common / g07_judge_common / style_card（36 份）
-│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters / ledger / export / snapshots / auto / importer
-│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）、test_m4.py（四本账归纳 / 确认驳回 / 取代 / 上下文注入）、test_m5.py（G07 结构废片 / G10 人名一致 / TXT·MD 导出）、test_m6.py（规则包覆盖 / 快照备份 / PWA 资源）、test_m7.py（一键推进 / 新增章节 / TXT 导入）
+│   │   └── services/       # bootstrap / projects / storage / model_store / llm / rules / pipeline / chapters / ledger / export / snapshots / auto / importer / polish
+│   └── tests/              # test_m0.py（骨架）、test_m1.py（模型 + 构思/深化）、test_m2.py（五环节 + G02 + 锚点）、test_m3.py（章节四环节 + G03–G06/G09/G11 + G08 熔断）、test_m4.py（四本账归纳 / 确认驳回 / 取代 / 上下文注入）、test_m5.py（G07 结构废片 / G10 人名一致 / TXT·MD 导出）、test_m6.py（规则包覆盖 / 快照备份 / PWA 资源）、test_m7.py（一键推进 / 新增章节 / TXT 导入）、test_m8.py（局部打磨：选区定位容错 / 讨论 / 改写 / 应用回写）
 ├── frontend/               # Vue 3 + TS + Vite + Pinia + PWA
 │   ├── public/             # PWA：manifest.webmanifest / sw.js / icons（墨印 192 · 512 · maskable · apple-touch）
 │   └── src/
-│       ├── api.ts / router.ts / meta.ts / ledger.ts / download.ts / stores/auth.ts
+│       ├── api.ts / router.ts / meta.ts / ledger.ts / download.ts / text.ts（Markdown 转纯文本 + 朗读切块）/ stores/auth.ts
 │       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ChapterView / LedgerView / ModelsView / RulesView / SnapshotsView
-│       └── components/     # NewProjectModal / ImportTxtModal / StorageModal / ProviderModal / AutoAdvanceModal / MdView
+│       └── components/     # NewProjectModal / ImportTxtModal / StorageModal / ProviderModal / AutoAdvanceModal / SelectionPolishDrawer / TtsPlayer / MdView
 └── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
 ```
 
-M0–M7 已交付，**v1.0 完整闭环**：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出 + 规则包可编辑 + 快照备份 + PWA + 一键推进 + TXT 旧稿导入与续写 + 手动新增章节；后端 22 个测试通过（`pytest`），前端 `vue-tsc` + `vite build` 通过。下一步 v1.1：暗色、用量统计、路由回退、Git 快照。
+M0–M8 已交付，**v1.0 完整闭环 + 局部打磨 / 语音朗读**：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出 + 规则包可编辑 + 快照备份 + PWA + 一键推进 + TXT 旧稿导入与续写 + 手动新增章节 + 选中片段讨论 / 局部改写 / 应用回写 + 章节朗读；后端 27 个测试通过（`pytest`），前端 `vue-tsc` + `vite build` 通过。下一步 v1.1：暗色、用量统计、路由回退、Git 快照。
 
 ## 路线图
 
@@ -227,6 +243,7 @@ M0–M7 已交付，**v1.0 完整闭环**：开书五环节 + 章节四环节 + 
 | M5 门控收尾与导出 ✅ | MVP（v0.1）收尾 | G07 结构废片（程序规则 + 轻量模型判定 + G08 熔断）、G10 人名一致软提示（多软提示共存）、全书 TXT / 单章 TXT·Markdown 导出与 `exports/` 副本、工作台与章节页导出入口、36 份规则包 | 已完成 |
 | M6 规则包 / 快照 / PWA ✅ | v1.0（一） | 规则包自定义覆盖（`/settings/rules`，36 份逐份可改、恢复内置）、作品快照 zip（创建 / 列表 / 恢复 / 删除，保留 30 份，`/projects/:id/snapshots`）、PWA（manifest / 图标 / Service Worker / 离线降级） | 已完成 |
 | M7 一键推进 / TXT 导入 ✅ | v1.0（二） | 一键推进（SSE，单步 / 自动确认连续推进到指定章数，门控拦截 / 熔断 / 出错自动暂停）、TXT 旧稿导入（自动切章作为新书续写）、手动新增章节、导入 / 已完成态界面 | 已完成 |
+| M8 局部打磨 / 朗读 ✅ | 长文精修 | 选中正文任意一段：局部讨论（SSE 多轮）→ 局部改写（流式 + 原文对照）→ 应用只替换这一处（rev +1、重过门控）；章节工作区浏览器内置 TTS 朗读（语速 / 音色 / 分块进度） | 已完成 |
 | v1.1 | 打磨 | 暗色、用量统计、路由回退、Git 快照 | +2 周 |
 | v2.0 | 进阶 | 多用户 / 权限、多库、关系图谱、向量检索、拆书对标 | 后续 |
 

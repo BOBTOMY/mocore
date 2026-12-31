@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   api,
@@ -17,6 +17,7 @@ import {
   type LedgerKind,
   type LedgerMutationResult,
   type LedgerSummary,
+  type PolishApplied,
   type Project,
   type Provider,
   type RouteRef,
@@ -26,6 +27,9 @@ import { CONFIRM_LABEL, LEDGER_KINDS, LEDGER_LABEL, ledgerSummaryLine, ledgerTit
 import { downloadFrom } from '../download'
 import { countChars, fmtDateTime, lineMetaOf } from '../meta'
 import MdView from '../components/MdView.vue'
+import SelectionPolishDrawer from '../components/SelectionPolishDrawer.vue'
+import TtsPlayer from '../components/TtsPlayer.vue'
+import { markdownToPlain } from '../text'
 
 const route = useRoute()
 const router = useRouter()
@@ -77,6 +81,16 @@ const addErr = ref('')
 const stages = computed<ChapterStageInfo[]>(() => detail.value?.stages ?? [])
 const selectedInfo = computed<ChapterStageInfo | null>(() => stages.value.find((s) => s.stage === selected.value) ?? null)
 const selectedArtifact = computed<ChapterStageInfo | null>(() => (selectedInfo.value?.exists ? selectedInfo.value : null))
+
+/* 局部打磨：选中正文片段 → 讨论 / 局部改写 → 应用回写 */
+const contentWrapEl = ref<HTMLElement | null>(null)
+const selText = ref('')
+const polish = reactive<{ open: boolean; mode: 'discuss' | 'rewrite'; text: string }>({ open: false, mode: 'discuss', text: '' })
+
+/* 语音朗读：走浏览器内置 TTS，不消耗模型额度 */
+const ttsOn = ref(false)
+const ttsRef = ref<InstanceType<typeof TtsPlayer> | null>(null)
+const ttsText = computed(() => markdownToPlain(selectedArtifact.value?.content || ''))
 const isStreaming = computed(() => generatingStage.value === selected.value)
 const lineMeta = computed(() => lineMetaOf(project.value?.genre_line))
 const workspaceLink = computed(() => ({ name: 'workspace', params: { id: projectId.value } }))
@@ -558,18 +572,106 @@ async function rejectLedger(kind: LedgerKind, item: LedgerEntry) {
   }
 }
 
+/* ------------------------------------------------------------ 局部打磨 */
+
+function onSelectionChange() {
+  const el = contentWrapEl.value
+  if (!el) {
+    selText.value = ''
+    return
+  }
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || !sel.rangeCount) {
+    selText.value = ''
+    return
+  }
+  const range = sel.getRangeAt(0)
+  if (!el.contains(range.commonAncestorContainer)) {
+    selText.value = ''
+    return
+  }
+  const text = sel.toString().trim()
+  selText.value = text.length >= 2 ? text : ''
+}
+
+function clearSel() {
+  selText.value = ''
+  window.getSelection()?.removeAllRanges()
+}
+
+function openPolish(mode: 'discuss' | 'rewrite') {
+  if (!selText.value || !selectedArtifact.value) return
+  polish.text = selText.value
+  polish.mode = mode
+  polish.open = true
+}
+
+async function onPolishApplied(res: PolishApplied) {
+  polish.open = false
+  polish.text = ''
+  clearSel()
+  await refreshAll()
+  const bad = res.artifact.status === 'blocked' || res.artifact.status === 'needs_human'
+  flash(
+    bad
+      ? `已应用局部改写，但门控仍未通过，请继续补齐缺项（第 ${res.artifact.rev} 版）`
+      : `已应用局部改写，更新为第 ${res.artifact.rev} 版（仅替换选中的片段）`,
+    bad,
+  )
+}
+
+function discussModelLabel(): string {
+  return routeView('review').label
+}
+
+function rewriteModelLabel(): string {
+  return routeView('finalize').label
+}
+
+/* ------------------------------------------------------------ 语音朗读 */
+
+async function toggleTts() {
+  if (ttsOn.value) {
+    ttsOn.value = false
+    return
+  }
+  if (!selectedArtifact.value?.content || generatingStage.value || editing.value) return
+  ttsOn.value = true
+  await nextTick()
+  ttsRef.value?.start()
+}
+
 function isVolStart(idx: number): boolean {
   const items = chapters.value?.items ?? []
   return idx === 0 || items[idx - 1].volume !== items[idx].volume
 }
 
-onMounted(load)
+onMounted(() => {
+  document.addEventListener('selectionchange', onSelectionChange)
+  load()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', onSelectionChange)
+  ttsOn.value = false
+})
 watch(
   () => route.params.no,
   () => {
-    if (route.name === 'chapter') load()
+    if (route.name === 'chapter') {
+      selText.value = ''
+      polish.open = false
+      polish.text = ''
+      ttsOn.value = false
+      load()
+    }
   },
 )
+watch(selected, () => {
+  selText.value = ''
+  polish.open = false
+  polish.text = ''
+  ttsOn.value = false
+})
 </script>
 
 <template>
@@ -822,6 +924,15 @@ watch(
                     {{ selectedInfo.word_count }} 字 · 第 {{ selectedInfo.rev }} 版
                     <template v-if="selectedInfo.updated_at"> · {{ fmtDateTime(selectedInfo.updated_at) }}</template>
                   </span>
+                  <button
+                    class="btn btn-ghost btn-sm tts-trigger"
+                    :class="{ on: ttsOn }"
+                    :disabled="!!generatingStage || editing"
+                    :title="ttsOn ? '关闭朗读' : '用浏览器语音朗读当前正文（不消耗模型额度）'"
+                    @click="toggleTts"
+                  >
+                    {{ ttsOn ? '🔇 关闭朗读' : '🔊 朗读' }}
+                  </button>
                 </div>
 
                 <template v-if="editing && selectedInfo.status !== 'confirmed'">
@@ -835,11 +946,29 @@ watch(
                   </div>
                 </template>
                 <template v-else>
-                  <div class="card-content" :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }">
+                  <div
+                    ref="contentWrapEl"
+                    class="card-content"
+                    :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }"
+                    @mouseup="onSelectionChange"
+                    @touchend="onSelectionChange"
+                  >
                     <MdView :content="selectedInfo.content || ''" />
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && !expanded" class="collapse-bar">
                     <button class="btn btn-text btn-sm" @click="expanded = true">展开全文 ↓</button>
+                  </div>
+                  <div v-if="selText" class="sel-bar">
+                    <span class="sel-bar-text">已选 {{ selText.replace(/\s+/g, '').length }} 字：{{ selText.slice(0, 26) }}{{ selText.length > 26 ? '…' : '' }}</span>
+                    <button class="btn btn-ghost btn-sm" @click="openPolish('discuss')">💬 讨论</button>
+                    <button class="btn btn-primary btn-sm" @click="openPolish('rewrite')">✏️ 局部改写</button>
+                    <button class="btn btn-text btn-sm" title="取消选择" @click="clearSel">✕</button>
+                  </div>
+                  <div
+                    v-else-if="selectedInfo.status === 'awaiting_confirm' || (selectedInfo.status === 'confirmed' && expanded)"
+                    class="sel-tip"
+                  >
+                    ✂ 选中正文里的任意一段，可以只讨论或局部改写这一段
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && expanded" class="card-foot">
                     <button class="btn btn-text btn-sm" @click="expanded = false">收起 ↑</button>
@@ -1019,6 +1148,30 @@ watch(
         </form>
       </div>
     </div>
+
+    <TtsPlayer
+      v-if="ttsOn && selectedArtifact && selectedInfo"
+      ref="ttsRef"
+      :text="ttsText"
+      :title="`${selectedInfo.name} · 第 ${chapterNo} 章 ${detail?.chapter.title || ''}`"
+      @close="ttsOn = false"
+    />
+
+    <SelectionPolishDrawer
+      v-if="polish.open && selectedInfo && selectedArtifact"
+      :project-id="projectId"
+      target="chapter"
+      :stage="selectedInfo.stage"
+      :chapter-no="chapterNo"
+      :stage-name="selectedInfo.name"
+      :selected-text="polish.text"
+      :base-rev="selectedArtifact.rev"
+      :initial-mode="polish.mode"
+      :discuss-model="discussModelLabel()"
+      :rewrite-model="rewriteModelLabel()"
+      @close="polish.open = false"
+      @applied="onPolishApplied"
+    />
 
     <transition name="fade">
       <div v-if="toast" class="toast" :class="{ bad: toastBad }">{{ toast }}</div>
@@ -1436,6 +1589,15 @@ watch(
   font-size: 12px;
   color: var(--ink-3);
   margin-left: auto;
+}
+.tts-trigger {
+  flex: none;
+  margin-left: 2px;
+}
+.tts-trigger.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .badge {
   display: inline-flex;

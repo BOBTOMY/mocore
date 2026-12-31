@@ -534,3 +534,18 @@ export interface AddChapterResult {
   item: ChapterItem
   chapters: ChaptersList
 }
+
+/** 局部打磨（选中片段讨论 / 改写 / 应用）相关类型 */
+export interface PolishMeta {
+  provider_name?: string
+  model?: string
+  task?: string
+  thinking?: string
+  target?: string
+  stage?: string
+}
+
+export interface PolishApplied {
+  artifact: ChapterStageInfo & Artifact
+  replaced: { start: number; end: number; old: string; new: string }
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   api,
@@ -8,6 +8,7 @@ import {
   type ChaptersList,
   type LedgerSummary,
   type PipelineInfo,
+  type PolishApplied,
   type Project,
   type Provider,
   type RouteRef,
@@ -17,6 +18,7 @@ import {
 import { downloadFrom } from '../download'
 import { STATUS_LABEL, countChars, fmtDate, fmtDateTime, lineMetaOf } from '../meta'
 import MdView from '../components/MdView.vue'
+import SelectionPolishDrawer from '../components/SelectionPolishDrawer.vue'
 import AutoAdvanceModal from '../components/AutoAdvanceModal.vue'
 
 const route = useRoute()
@@ -60,6 +62,11 @@ const savingEdit = ref(false)
 const stages = computed<StageInfo[]>(() => pipeline.value?.stages ?? [])
 const selectedInfo = computed<StageInfo | null>(() => stages.value.find((s) => s.id === selected.value) ?? null)
 const selectedArtifact = computed<Artifact | null>(() => artifacts[selected.value] ?? null)
+
+/* 局部打磨：选中正文片段 → 讨论 / 局部改写 → 应用回写 */
+const contentWrapEl = ref<HTMLElement | null>(null)
+const selText = ref('')
+const polish = reactive<{ open: boolean; mode: 'discuss' | 'rewrite'; text: string }>({ open: false, mode: 'discuss', text: '' })
 const isStreaming = computed(() => generatingStage.value === selected.value)
 const lineMeta = computed(() => lineMetaOf(project.value?.genre_line))
 const currentStageName = computed(() => stages.value.find((s) => s.is_current)?.name ?? pipeline.value?.current_stage ?? '')
@@ -420,6 +427,71 @@ async function confirmStage(stage: string) {
   }
 }
 
+function onSelectionChange() {
+  const el = contentWrapEl.value
+  if (!el) {
+    selText.value = ''
+    return
+  }
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || !sel.rangeCount) {
+    selText.value = ''
+    return
+  }
+  const range = sel.getRangeAt(0)
+  if (!el.contains(range.commonAncestorContainer)) {
+    selText.value = ''
+    return
+  }
+  const text = sel.toString().trim()
+  selText.value = text.length >= 2 ? text : ''
+}
+
+function clearSel() {
+  selText.value = ''
+  window.getSelection()?.removeAllRanges()
+}
+
+function openPolish(mode: 'discuss' | 'rewrite') {
+  if (!selText.value || !selectedArtifact.value) return
+  polish.text = selText.value
+  polish.mode = mode
+  polish.open = true
+}
+
+function closePolish() {
+  polish.open = false
+  polish.text = ''
+}
+
+async function onPolishApplied(res: PolishApplied) {
+  polish.open = false
+  polish.text = ''
+  clearSel()
+  const stageId = selected.value
+  artifacts[stageId] = res.artifact
+  try {
+    pipeline.value = await api<PipelineInfo>(`/projects/${projectId.value}/pipeline`)
+  } catch {
+    /* ignore */
+  }
+  const bad = res.artifact.status === 'blocked'
+  flash(
+    bad
+      ? `已应用局部改写，但门控仍未通过，请继续补齐缺项（第 ${res.artifact.rev} 版）`
+      : `已应用局部改写，更新为第 ${res.artifact.rev} 版（仅替换选中的片段）`,
+    bad,
+  )
+}
+
+function discussModelLabel(): string {
+  return routeView('review').label
+}
+
+function rewriteModelLabel(): string {
+  return routeView('finalize').label
+}
+
 function focusComposer() {
   composerEl.value?.focus()
 }
@@ -476,7 +548,18 @@ async function saveEdit(stage: string) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  document.addEventListener('selectionchange', onSelectionChange)
+  load()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('selectionchange', onSelectionChange)
+})
+watch(selected, () => {
+  selText.value = ''
+  polish.open = false
+  polish.text = ''
+})
 </script>
 
 <template>
@@ -744,11 +827,29 @@ onMounted(load)
                   </div>
                 </template>
                 <template v-else>
-                  <div class="card-content" :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }">
+                  <div
+                    ref="contentWrapEl"
+                    class="card-content"
+                    :class="{ collapsed: selectedInfo.status === 'confirmed' && !expanded }"
+                    @mouseup="onSelectionChange"
+                    @touchend="onSelectionChange"
+                  >
                     <MdView :content="selectedArtifact.content || ''" />
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && !expanded" class="collapse-bar">
                     <button class="btn btn-text btn-sm" @click="expanded = true">展开全文 ↓</button>
+                  </div>
+                  <div v-if="selText" class="sel-bar">
+                    <span class="sel-bar-text">已选 {{ selText.replace(/\s+/g, '').length }} 字：{{ selText.slice(0, 26) }}{{ selText.length > 26 ? '…' : '' }}</span>
+                    <button class="btn btn-ghost btn-sm" @click="openPolish('discuss')">💬 讨论</button>
+                    <button class="btn btn-primary btn-sm" @click="openPolish('rewrite')">✏️ 局部改写</button>
+                    <button class="btn btn-text btn-sm" title="取消选择" @click="clearSel">✕</button>
+                  </div>
+                  <div
+                    v-else-if="selectedInfo.status === 'awaiting_confirm' || (selectedInfo.status === 'confirmed' && expanded)"
+                    class="sel-tip"
+                  >
+                    ✂ 选中正文里的任意一段，可以只讨论或局部改写这一段
                   </div>
                   <div v-if="selectedInfo.status === 'confirmed' && expanded" class="card-foot">
                     <button class="btn btn-text btn-sm" @click="expanded = false">收起 ↑</button>
@@ -830,6 +931,21 @@ onMounted(load)
     </template>
 
     <AutoAdvanceModal v-if="showAuto && project" :project="project" @close="showAuto = false" @done="onAutoDone" />
+
+    <SelectionPolishDrawer
+      v-if="polish.open && selectedInfo && selectedArtifact"
+      :project-id="projectId"
+      target="stage"
+      :stage="selectedInfo.id"
+      :stage-name="selectedInfo.name"
+      :selected-text="polish.text"
+      :base-rev="selectedArtifact.rev"
+      :initial-mode="polish.mode"
+      :discuss-model="discussModelLabel()"
+      :rewrite-model="rewriteModelLabel()"
+      @close="closePolish"
+      @applied="onPolishApplied"
+    />
 
     <transition name="fade">
       <div v-if="toast" class="toast" :class="{ bad: toastBad }">{{ toast }}</div>

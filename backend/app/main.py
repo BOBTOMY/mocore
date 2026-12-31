@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db
-from .api import auth, auto, chapters, export, importer, ledger, meta, models, pipeline, projects, rules, snapshots
+from .api import auth, auto, chapters, export, importer, ledger, meta, models, pipeline, polish, projects, rules, snapshots
 from .api import settings as settings_api
 from .core.config import APP_NAME, APP_VERSION, settings
 from .services.model_store import migrate_legacy_models
@@ -61,6 +61,7 @@ api.include_router(rules.router)
 api.include_router(snapshots.router)
 api.include_router(auto.router)
 api.include_router(importer.router)
+api.include_router(polish.router)
 
 
 @api.get("/health", tags=["health"])
