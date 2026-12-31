@@ -1,15 +1,40 @@
+# syntax=docker/dockerfile:1
+
+# ---------- 阶段 1：构建前端（Vue 3 + Vite） ----------
+FROM node:22-alpine AS frontend
+
+ARG NPM_REGISTRY=https://registry.npmjs.org
+
+WORKDIR /web
+
+COPY frontend/package.json frontend/package-lock.json* ./
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
+    && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund)
+
+COPY frontend/ ./
+RUN npm run build
+
+
+# ---------- 阶段 2：运行镜像（后端 + 已构建前端静态资源） ----------
 FROM python:3.12-slim
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MOCORE_DATA_DIR=/data \
+    MOCORE_PORT=8787 \
+    MOCORE_FRONTEND_DIR=/app/frontend/dist
 
 WORKDIR /app
 
 COPY backend/pyproject.toml /app/backend/pyproject.toml
 COPY backend/app /app/backend/app
-RUN pip install --no-cache-dir /app/backend
+RUN if [ -n "$PIP_INDEX_URL" ]; then pip install --index-url "$PIP_INDEX_URL" /app/backend; else pip install /app/backend; fi
+
+COPY --from=frontend /web/dist /app/frontend/dist
 
 EXPOSE 8787
 

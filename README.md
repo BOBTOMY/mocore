@@ -6,7 +6,7 @@
 书稿以纯文本（Markdown + YAML + JSONL）存在你自己的目录里，手机、平板、电脑浏览器打开的都是同一份；
 模型 API 完全自选（OpenAI 兼容 / Anthropic / Ollama 本地），不绑定任何云服务。
 
-> 当前状态：**设计定稿（v0.3）· 工程 M0 骨架**。仓库为私有、暂未开源。
+> 当前状态：**M0 工程骨架已完成**（初始化管理员、登录、书架、新建作品、书稿目录设置、Vue 前端壳）；流水线引擎与模型网关按路线图推进。
 
 ## 能做什么
 
@@ -27,7 +27,28 @@
 | [docs/03-UI设计规范.md](docs/03-UI设计规范.md) | 设计 Tokens、七个页面线框、组件规范、响应式与文案 |
 | [docs/04-UI高保真原型.html](docs/04-UI高保真原型.html) | 单文件可交互原型（浏览器直接打开） |
 
-## 快速开始（开发）
+## 已实现（M0）
+
+| 模块 | 说明 |
+|---|---|
+| 首次初始化 | 访问首页进入 `/setup`：创建管理员（用户名 ≥ 2 位，密码 ≥ 8 位）、确认书稿目录；同时写入 `providers.yaml`（预置 `pv_deepseek`，Key 待填）与 `routes.yaml`（10 条默认任务路由） |
+| 登录态 | Cookie `mc_session`（HttpOnly、SameSite=lax、30 天），密码 PBKDF2-SHA256 24 万次迭代存储 |
+| 书架 | 作品卡片（按线路配色封面、线路/状态标签、章数·字数、当前阶段与进度条）、“一句话开新书”入口、空态、骨架屏 |
+| 新建作品 | 书名可留空（未填则为「未命名作品」）、一句话脑洞、三线路选择（爽感 / 质感 / 情感女频） |
+| 存储设置 | 查看数据目录 / 书稿目录 / 磁盘占用，修改书稿目录（持久化到 `<data>/app.yaml`，校验可写；已建作品不自动搬迁） |
+| 数据落地 | 每部作品一个目录 `<books_dir>/prj_xxxxxx/`：`project.yaml` + `anchors/ stages/ chapters/ ledger/ snapshots/ exports/ .mocore/locks/`；SQLite（WAL）只存用户与会话 |
+| 前端 | Vue 3 + TypeScript + Vite + Pinia + vue-router；构建产物由后端同源托管（SPA 回退），手机/平板/桌面自适应 |
+| 容器 | 多阶段 Dockerfile：Node 22 构建前端 → Python 3.12 运行；单卷 `/data`，端口 8787，带健康检查 |
+
+接口（均在 `/api` 下，文档：`http://localhost:8787/api/docs`）：
+
+- `GET /api/health` · `GET /api/setup/status` · `GET /api/meta`
+- `POST /api/auth/setup` · `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/auth/me`
+- `GET /api/projects` · `POST /api/projects` · `GET /api/projects/{id}` · `PATCH /api/projects/{id}` · `DELETE /api/projects/{id}?confirm=<书名>`
+- `GET /api/settings/storage` · `PUT /api/settings/storage`
+- `GET /api/models/providers` · `GET /api/models/routes`（只读）
+
+## 快速开始（Docker / NAS）
 
 ```bash
 cp .env.example .env          # NAS 用户把 MOCORE_HOST_DATA 改成自己的目录
@@ -36,43 +57,60 @@ curl http://localhost:8787/api/health
 # {"status":"ok","name":"mocore","version":"0.1.0","books_dir_writable":true}
 ```
 
-- 接口文档：`http://localhost:8787/docs`
-- 书稿目录：容器内 `/data/novels`（默认），首次初始化时可改
-- 目前是 M0 骨架，仅健康检查接口；认证、书架、流水线按 `docs/02` 的里程碑推进
+- 浏览器打开 `http://<NAS地址>:8787`，首次进入引导页创建管理员并确认书稿目录；之后同一局域网/反代下的任何设备打开都是同一份书稿
+- 书稿目录：容器内 `/data/novels`（默认），初始化时或在书架右上角「存储」里可改
+- 国内构建慢时，在 `docker-compose.yml` 的 `build.args` 里打开 `NPM_REGISTRY` / `PIP_INDEX_URL` 镜像源
 
-### 不用 Docker 本地跑
+## 本地开发
 
 ```bash
+# 后端（终端 1）
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
+pip install -e ".[dev]"
 MOCORE_DATA_DIR=./data uvicorn app.main:app --port 8787 --reload
+
+# 前端（终端 2，热更新，/api 代理到 8787）
+cd frontend
+npm install
+npm run dev          # http://localhost:5173
 ```
+
+- 不跑前端 dev server 时：`cd frontend && npm run build`，后端会自动托管 `frontend/dist`
+- 后端测试：`cd backend && pytest -q`
 
 ## 仓库结构
 
 ```text
 .
 ├── README.md
-├── Dockerfile
+├── Dockerfile              # 多阶段：node 构建前端 → python 运行
 ├── docker-compose.yml
 ├── .env.example
-├── .gitignore
 ├── backend/                # FastAPI 后端（Python 3.12）
 │   ├── pyproject.toml
-│   └── app/
-│       ├── main.py         # 入口（当前：/api/health）
-│       └── core/config.py  # 环境变量与默认路径
+│   ├── app/
+│   │   ├── main.py         # 入口：/api 路由、静态托管、SPA 回退
+│   │   ├── core/           # config.py（数据目录/书稿目录）、security.py（哈希/会话）
+│   │   ├── db.py / deps.py # SQLite（users、sessions）与鉴权依赖
+│   │   ├── api/            # auth / projects / settings / models / meta
+│   │   └── services/       # bootstrap / projects / storage
+│   └── tests/test_m0.py    # M0 冒烟测试
+├── frontend/               # Vue 3 + TS + Vite + Pinia
+│   └── src/
+│       ├── api.ts / router.ts / stores/auth.ts
+│       ├── views/          # SetupView / LoginView / ShelfView
+│       └── components/     # NewProjectModal / StorageModal
 └── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
 ```
 
-按技术方案，后续会在此基础上增加 `app/api/`、`app/domain/`（流水线 / 账本 / 上下文装配 / 模型网关）、`app/workers/`、`app/rules/builtin/` 与 `frontend/`（Vue 3 + TS）。
+后续按技术方案增加 `app/domain/`（流水线 / 账本 / 上下文装配 / 模型网关）、`app/workers/`、`app/rules/builtin/`。
 
 ## 路线图
 
 | 阶段 | 目标 | 内容 | 预估 |
 |---|---|---|---|
-| M0 骨架 | 能跑起来 | 仓库、Docker 镜像、健康检查、登录、书架、新建作品、数据目录 | 1 周 |
+| M0 骨架 ✅ | 能跑起来 | 仓库、Docker 镜像、健康检查、登录、书架、新建作品、数据目录 | 1 周 |
 | MVP（v0.1） | 走通一书第一章 | 八环节前 6 步、四锚点、四本账、模型管理、章框架、初稿、门控 G03–G06、TXT 导出 | 4 周 |
 | v1.0 | 完整闭环 | 审查 / 定稿、全套门控、一键推进、快照备份、移动端、规则包可编辑、TXT 导入 | +3 周 |
 | v1.1 | 打磨 | PWA、暗色、用量统计、路由回退、Git 快照 | +2 周 |

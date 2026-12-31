@@ -1,0 +1,34 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from './stores/auth'
+import SetupView from './views/SetupView.vue'
+import LoginView from './views/LoginView.vue'
+import ShelfView from './views/ShelfView.vue'
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/setup', name: 'setup', component: SetupView },
+    { path: '/login', name: 'login', component: LoginView },
+    { path: '/', name: 'shelf', component: ShelfView },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (!auth.ready) await auth.refresh()
+
+  if (!auth.initialized) {
+    return to.name === 'setup' ? true : { name: 'setup' }
+  }
+  if (to.name === 'setup') {
+    return auth.user ? { name: 'shelf' } : { name: 'login' }
+  }
+  if (!auth.user) {
+    return to.name === 'login' ? true : { name: 'login' }
+  }
+  if (to.name === 'login') return { name: 'shelf' }
+  return true
+})
+
+export default router

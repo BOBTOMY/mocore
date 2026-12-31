@@ -1,6 +1,11 @@
 services:
   mocore:
-    build: .
+    build:
+      context: .
+      # 国内网络构建慢时可打开镜像源：
+      # args:
+      #   NPM_REGISTRY: https://registry.npmmirror.com
+      #   PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
     image: mocore:dev
     container_name: mocore
     ports:
