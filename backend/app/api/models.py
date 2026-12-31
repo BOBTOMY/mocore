@@ -28,6 +28,7 @@ class ProviderCreate(BaseModel):
     base_url: str
     api_key: str | None = None
     models: list[ModelIn] | None = None
+    thinking_mode: str | None = None
 
 
 class ProviderPatch(BaseModel):
@@ -37,6 +38,7 @@ class ProviderPatch(BaseModel):
     api_key: str | None = None
     models: list[ModelIn] | None = None
     default: bool | None = None
+    thinking_mode: str | None = None
 
 
 class RoutesPayload(BaseModel):

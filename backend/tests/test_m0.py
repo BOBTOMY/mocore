@@ -64,9 +64,11 @@ def test_setup_login_and_shelf_flow(client):
     assert len(providers) == 1
     assert providers[0]["id"] == "pv_deepseek" and providers[0]["default"] is True
     assert providers[0]["has_key"] is False
+    assert providers[0]["thinking_mode"] == "deepseek"
+    assert {m["id"] for m in providers[0]["models"]} == {"deepseek-flash", "deepseek-v4-pro"}
     routes = c.get("/api/models/routes").json()
-    assert routes["routes"]["draft"]["model"] == "deepseek-chat"
-    assert routes["routes"]["concept"]["model"] == "deepseek-reasoner"
+    assert routes["routes"]["draft"] == {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"}
+    assert routes["routes"]["concept"] == {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "high"}
 
     # 4. 新建作品（三线路校验）
     bad = c.post("/api/projects", json={"name": "x", "idea": "y", "genre_line": "duan-gu-shi"})

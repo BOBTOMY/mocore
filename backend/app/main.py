@@ -24,6 +24,7 @@ from . import db
 from .api import auth, auto, chapters, export, importer, ledger, meta, models, pipeline, projects, rules, snapshots
 from .api import settings as settings_api
 from .core.config import APP_NAME, APP_VERSION, settings
+from .services.model_store import migrate_legacy_models
 from .services.storage import ensure_writable_dir
 
 
@@ -31,6 +32,7 @@ from .services.storage import ensure_writable_dir
 async def lifespan(_: FastAPI):
     settings.settings_dir.mkdir(parents=True, exist_ok=True)
     ensure_writable_dir(settings.books_dir)
+    migrate_legacy_models()
     db.init_db()
     yield
 

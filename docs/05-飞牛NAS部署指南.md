@@ -223,7 +223,7 @@ sudo docker compose up -d --build
 2. **初始化管理员**：填管理员用户名 + 密码（下方「书稿目录」保持默认 `/data/novels` 即可，对应宿主机 `<书稿数据目录>/novels`）→ 进入书架。
 3. **确认存储**：书架顶栏右侧点「存储：…」按钮，能看到当前书稿目录与是否可写；如需改，请填以 `/data` 开头的容器内路径（否则重建容器会丢）。
 4. **配置模型**：顶栏「模型服务」→ 点预置的 **DeepSeek** → 填 API Key → 点「测试连接」通过 → 保存。
-   默认路由已指向 DeepSeek；想换模型（任何 OpenAI 兼容接口 / Anthropic / Ollama）就新增一个供应商再改路由。
+   预置的是 DeepSeek 官方当前两款模型：`deepseek-flash`（V4.1 Flash，快、省）与 `deepseek-v4-pro`（V4 Pro，强），Base URL 为 `https://api.deepseek.com`（无需 `/v1`）。两款都支持思考 / 非思考模式：路由表「思考」列可选 默认（思考·高）/ 非思考 / 思考·高 / 思考·最高（对应官方 `thinking.type` 与 `reasoning_effort: high|max`）。默认路由：规划类任务用 Pro + 思考·高，成文/整理类用 Flash + 非思考。想换模型（任何 OpenAI 兼容接口 / Anthropic / Ollama）就新增一个供应商再改路由。
    - 局域网 Ollama：Base URL 填 `http://<NAS-IP>:11434/v1`（注意容器是 bridge 网络，**不要填 `127.0.0.1`**）。
    - 若用仓库 `docker-compose.yml` 里被打包好的 Ollama（可选）：`sudo docker compose --profile local-llm up -d`，然后 Base URL 填 `http://ollama:11434/v1`。
 5. （可选）如果你挂了反向代理，记得在 `.env` / compose 环境里把 `MOCORE_PUBLIC_URL=https://你的域名` 配上。

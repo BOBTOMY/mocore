@@ -16,23 +16,23 @@ PROVIDERS_SEED: dict[str, Any] = {
             "id": "pv_deepseek",
             "name": "DeepSeek",
             "protocol": "openai",
-            "base_url": "https://api.deepseek.com/v1",
+            "base_url": "https://api.deepseek.com",
+            "thinking_mode": "deepseek",
             "api_key_enc": None,
             "default": True,
             "models": [
                 {
-                    "id": "deepseek-reasoner",
-                    "label": "DeepSeek Reasoner",
-                    "context_window": 128000,
-                    "max_output": 65536,
+                    "id": "deepseek-flash",
+                    "label": "DeepSeek V4.1 Flash",
+                    "context_window": 1000000,
+                    "max_output": 384000,
                     "supports_structured": True,
-                    "reasoning": "high",
                 },
                 {
-                    "id": "deepseek-chat",
-                    "label": "DeepSeek Chat",
-                    "context_window": 128000,
-                    "max_output": 8192,
+                    "id": "deepseek-v4-pro",
+                    "label": "DeepSeek V4 Pro",
+                    "context_window": 1000000,
+                    "max_output": 384000,
                     "supports_structured": True,
                 },
             ],
@@ -40,19 +40,21 @@ PROVIDERS_SEED: dict[str, Any] = {
     ]
 }
 
+# 默认路由：规划类任务用 V4 Pro + 思考·高；成文与整理类任务用 Flash + 非思考
+# （两款模型均支持思考 / 非思考切换；thinking: off = disabled，high/max = enabled + reasoning_effort）
 ROUTES_SEED: dict[str, Any] = {
     "mode": "fine",
     "routes": {
-        "idea": {"provider": "pv_deepseek", "model": "deepseek-chat"},
-        "concept": {"provider": "pv_deepseek", "model": "deepseek-reasoner", "reasoning": "high"},
-        "character_seed": {"provider": "pv_deepseek", "model": "deepseek-chat"},
-        "plan_volumes": {"provider": "pv_deepseek", "model": "deepseek-reasoner", "reasoning": "high"},
-        "plan_chapters": {"provider": "pv_deepseek", "model": "deepseek-reasoner", "reasoning": "high"},
-        "chapter_frame": {"provider": "pv_deepseek", "model": "deepseek-reasoner", "reasoning": "medium"},
-        "draft": {"provider": "pv_deepseek", "model": "deepseek-chat"},
-        "review": {"provider": "pv_deepseek", "model": "deepseek-chat"},
-        "finalize": {"provider": "pv_deepseek", "model": "deepseek-chat"},
-        "summary": {"provider": "pv_deepseek", "model": "deepseek-chat"},
+        "idea": {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"},
+        "concept": {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "high"},
+        "character_seed": {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"},
+        "plan_volumes": {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "high"},
+        "plan_chapters": {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "high"},
+        "chapter_frame": {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "high"},
+        "draft": {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"},
+        "review": {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"},
+        "finalize": {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"},
+        "summary": {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"},
     },
     "fallback": {},
 }

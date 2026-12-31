@@ -2,7 +2,6 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
   api,
-  type ModelInfo,
   type Provider,
   type ProviderTemplate,
   type RouteRef,
@@ -32,10 +31,18 @@ const routesSaved = ref('')
 const toast = ref('')
 const toastBad = ref(false)
 
+// 旧版思考强度（仅非 DeepSeek 的既有配置兼容显示）
 const REASONING_OPTIONS = [
   { value: 'low', label: '低' },
   { value: 'medium', label: '中' },
   { value: 'high', label: '高' },
+]
+// DeepSeek 官方思考模式：thinking.type = enabled/disabled + reasoning_effort = high/max
+const THINKING_OPTIONS = [
+  { value: '', label: '默认（思考·高）' },
+  { value: 'off', label: '非思考' },
+  { value: 'high', label: '思考·高' },
+  { value: 'max', label: '思考·最高' },
 ]
 
 const providersWithModels = computed(() => providers.value.filter((p) => p.models.length > 0))
@@ -167,18 +174,16 @@ function isKnownKey(taskId: string): boolean {
   return providersWithModels.value.some((p) => p.models.some((m) => `${p.id}::${m.id}` === key))
 }
 
-function modelMetaOf(taskId: string): ModelInfo | null {
-  const ref = refOf(taskId)
+type ThinkingKind = 'deepseek' | 'legacy' | null
+
+/** 该路由是否显示思考选项：DeepSeek 服务商显示 默认/非思考/思考·高/思考·最高；旧配置按旧口径显示 */
+function thinkingKindFor(ref: RouteRef | null): ThinkingKind {
   if (!ref) return null
   const prov = providers.value.find((p) => p.id === ref.provider)
-  return prov?.models.find((m) => m.id === ref.model) ?? null
-}
-
-function showReasoning(taskId: string): boolean {
-  const ref = refOf(taskId)
-  if (!ref) return false
-  if (ref.reasoning) return true
-  return !!modelMetaOf(taskId)?.reasoning
+  if (prov?.thinking_mode === 'deepseek') return 'deepseek'
+  const meta = prov?.models.find((m) => m.id === ref.model)
+  if (ref.reasoning || meta?.reasoning) return 'legacy'
+  return null
 }
 
 async function saveRoutes(payload: Record<string, unknown>) {
@@ -205,12 +210,23 @@ function changeRoute(taskId: string, key: string) {
   const ref = parseKey(key)
   const cfg = routes.value
   if (!ref || !cfg) return
-  const meta = modelMetaOf(taskId)
-  const next: RouteRef = { ...ref }
-  const prov = providers.value.find((p) => p.id === ref.provider)
-  const newMeta = prov?.models.find((m) => m.id === ref.model)
-  if (newMeta?.reasoning) next.reasoning = newMeta.reasoning
-  else if (meta?.reasoning && meta.id === ref.model) next.reasoning = meta.reasoning
+  const prev = refOf(taskId)
+  const next: RouteRef = { provider: ref.provider, model: ref.model }
+  // 同一服务商内换模型时保留已选的思考模式；换服务商则回到新服务商默认
+  if (prev && prev.provider === ref.provider) {
+    if (prev.thinking) next.thinking = prev.thinking
+    if (prev.reasoning) next.reasoning = prev.reasoning
+  }
+  const nextRoutes = { ...cfg.routes, [taskId]: next }
+  saveRoutes({ mode: 'fine', routes: nextRoutes, unified: cfg.unified })
+}
+
+function changeThinking(taskId: string, value: string) {
+  const cfg = routes.value
+  const ref = refOf(taskId)
+  if (!cfg || !ref) return
+  const next: RouteRef = { provider: ref.provider, model: ref.model }
+  if (value) next.thinking = value
   const nextRoutes = { ...cfg.routes, [taskId]: next }
   saveRoutes({ mode: 'fine', routes: nextRoutes, unified: cfg.unified })
 }
@@ -229,10 +245,20 @@ function changeUnified(key: string) {
   const ref = parseKey(key)
   const cfg = routes.value
   if (!ref || !cfg) return
-  const next: RouteRef = { ...ref }
-  const prov = providers.value.find((p) => p.id === ref.provider)
-  const meta = prov?.models.find((m) => m.id === ref.model)
-  if (meta?.reasoning) next.reasoning = meta.reasoning
+  const prev = cfg.unified
+  const next: RouteRef = { provider: ref.provider, model: ref.model }
+  if (prev && prev.provider === ref.provider) {
+    if (prev.thinking) next.thinking = prev.thinking
+    if (prev.reasoning) next.reasoning = prev.reasoning
+  }
+  saveRoutes({ mode: cfg.mode, routes: cfg.routes, unified: next })
+}
+
+function changeUnifiedThinking(value: string) {
+  const cfg = routes.value
+  if (!cfg) return
+  const next: RouteRef = { provider: cfg.unified.provider, model: cfg.unified.model }
+  if (value) next.thinking = value
   saveRoutes({ mode: cfg.mode, routes: cfg.routes, unified: next })
 }
 
@@ -301,6 +327,7 @@ onMounted(loadAll)
               ></span>
               <b class="pv-name">{{ p.name }}</b>
               <span class="tag tag-gray">{{ p.protocol_label }}</span>
+              <span v-if="p.thinking_mode === 'deepseek'" class="tag tag-gray">支持思考 / 非思考</span>
               <span v-if="p.default" class="tag tag-jade">默认</span>
               <span v-if="testResults[p.id]" class="pv-test" :class="{ bad: !testResults[p.id].ok }">
                 {{ testResults[p.id].ok ? `已连接 · ${testResults[p.id].latency_ms}ms` : '连接失败' }}
@@ -374,7 +401,15 @@ onMounted(loadAll)
                 </optgroup>
               </select>
               <select
-                v-if="routes.unified.reasoning || modelMetaOf('idea')"
+                v-if="thinkingKindFor(routes.unified) === 'deepseek'"
+                class="input sel sel-narrow"
+                :value="routes.unified.thinking || ''"
+                @change="changeUnifiedThinking(($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="r in THINKING_OPTIONS" :key="r.value" :value="r.value">{{ r.label }}</option>
+              </select>
+              <select
+                v-else-if="thinkingKindFor(routes.unified) === 'legacy'"
                 class="input sel sel-narrow"
                 :value="routes.unified.reasoning || ''"
                 @change="changeUnifiedReasoning(($event.target as HTMLSelectElement).value)"
@@ -405,7 +440,15 @@ onMounted(loadAll)
                 </optgroup>
               </select>
               <select
-                v-if="showReasoning(t.id)"
+                v-if="thinkingKindFor(refOf(t.id)) === 'deepseek'"
+                class="input sel sel-narrow"
+                :value="refOf(t.id)?.thinking || ''"
+                @change="changeThinking(t.id, ($event.target as HTMLSelectElement).value)"
+              >
+                <option v-for="r in THINKING_OPTIONS" :key="r.value" :value="r.value">{{ r.label }}</option>
+              </select>
+              <select
+                v-else-if="thinkingKindFor(refOf(t.id)) === 'legacy'"
                 class="input sel sel-narrow"
                 :value="refOf(t.id)?.reasoning || ''"
                 @change="changeReasoning(t.id, ($event.target as HTMLSelectElement).value)"
@@ -417,7 +460,7 @@ onMounted(loadAll)
             </div>
           </div>
           <p class="route-foot">
-            当前版本开放「构思 → 深化构思」两环节，对应的路由已生效；其余任务是后续环节的预配置，会一并保存。
+            「统一模型」全部任务共用一个模型；「按任务精细分配」可为每个任务单独选模型与思考模式。DeepSeek 的 Flash / Pro 均支持非思考与思考模式（思考·高 / 思考·最高）——思考模式下温度等采样参数不生效（官方接口行为）。
           </p>
         </section>
       </template>

@@ -757,7 +757,7 @@ ul{list-style:none}
           <header class="card-head">
             <span class="badge badge-accent" id="frame-badge">环节产出 · 待确认</span>
             <h3 class="card-title">第 37 章《灶火》 · 章节框架</h3>
-            <span class="card-meta">deepseek-reasoner · 20:08 · 612 字</span>
+            <span class="card-meta">deepseek-v4-pro · 20:08 · 612 字</span>
           </header>
           <div class="frame-grid">
             <div class="frow wide"><span class="fk">章际承接</span><span class="fv">上章：沈昼把黑铁钥匙按进灶膛；本章开场：灶王殿侧门换岗，老妪收灯。</span></div>
@@ -830,7 +830,7 @@ ul{list-style:none}
           <header class="card-head">
             <span class="badge badge-accent">审查中</span>
             <h3 class="card-title">第 37 章 · 审查报告</h3>
-            <span class="card-meta">deepseek-chat</span>
+            <span class="card-meta">deepseek-flash</span>
           </header>
           <div class="skeleton-lines"><i></i><i></i><i></i></div>
           <p class="gen-note">对照锚点与账本逐项核对：文风统一 · 关键场细节 · 卖点兑现 · AI 腔 · 钩子 · 伏笔……</p>
@@ -926,7 +926,7 @@ ul{list-style:none}
           <button class="btn btn-primary" id="ws-primary" onclick="wsPrimary()">继续 →</button>
         </div>
         <div class="composer-foot">
-          <span>当前环节模型：deepseek-reasoner（框架）· 初稿将用 qwen3:14b（本地）</span>
+          <span>当前环节模型：deepseek-v4-pro（框架）· 初稿将用 qwen3:14b（本地）</span>
           <span>Enter 发送 · Shift+Enter 换行</span>
         </div>
       </div>
@@ -1060,7 +1060,7 @@ ul{list-style:none}
         <dt>叙事</dt><dd>埋 fs_007「会说字的杂役」</dd>
         <dt>审查</dt><dd>0 硬伤 · 2 建议</dd>
         <dt>字数</dt><dd>2,503（初稿 2,486 · +17）</dd>
-        <dt>模型</dt><dd>初稿 qwen3:14b · 审查 deepseek-chat</dd>
+        <dt>模型</dt><dd>初稿 qwen3:14b · 审查 deepseek-flash</dd>
       </dl>
       <div class="ch-actions">
         <button class="btn btn-ghost sm" onclick="toast('重新审查（演示）')">重新审查</button>
@@ -1263,10 +1263,10 @@ ul{list-style:none}
             <span class="prov-state ok">● 已连接 · 128ms</span>
           </div>
           <div class="prov-info">
-            <span class="mono">https://api.deepseek.com/v1</span>
+            <span class="mono">https://api.deepseek.com</span>
             <span>Key <span class="mono">sk-••••••••••9f2a</span></span>
           </div>
-          <div class="prov-models"><span>deepseek-reasoner</span><span>deepseek-chat</span></div>
+          <div class="prov-models"><span>deepseek-v4-pro</span><span>deepseek-flash</span></div>
           <div class="prov-actions">
             <button class="btn btn-ghost sm" onclick="toast('测试连接：连通 ✓ · 鉴权 ✓ · 模型存在 ✓ · 首 token 320ms（演示）')">测试连接</button>
             <button class="btn btn-ghost sm" onclick="toast('编辑 DeepSeek（演示）')">编辑</button>
@@ -1321,15 +1321,15 @@ ul{list-style:none}
         <table class="route-table">
           <thead><tr><th>任务</th><th>模型</th><th>思考强度</th><th>上下文</th></tr></thead>
           <tbody>
-            <tr><td>构思 · 题材鉴别</td><td><select><option>deepseek-chat</option><option>deepseek-reasoner</option></select></td><td>—</td><td>128k</td></tr>
-            <tr><td>深化构思 · 故事核</td><td><select><option>deepseek-reasoner</option><option>deepseek-chat</option></select></td><td>高</td><td>128k</td></tr>
-            <tr><td>人物种子</td><td><select><option>deepseek-chat</option><option>deepseek-reasoner</option></select></td><td>低</td><td>128k</td></tr>
-            <tr><td>全书规划 · 分卷</td><td><select><option>deepseek-reasoner</option><option>deepseek-chat</option></select></td><td>高</td><td>128k</td></tr>
-            <tr><td>分章 · 章框架</td><td><select><option>deepseek-reasoner</option><option>deepseek-chat</option></select></td><td>中</td><td>128k</td></tr>
-            <tr><td>初稿</td><td><select><option>qwen3:14b（本地）</option><option>deepseek-chat</option></select></td><td>—</td><td>32k</td></tr>
-            <tr><td>审查</td><td><select><option>deepseek-chat</option><option>qwen2.5:32b（本地）</option></select></td><td>低</td><td>128k</td></tr>
-            <tr><td>定稿 · 精修</td><td><select><option>qwen3:14b（本地）</option><option>deepseek-chat</option></select></td><td>—</td><td>32k</td></tr>
-            <tr><td>章摘要</td><td><select><option>deepseek-chat</option><option>qwen3:14b（本地）</option></select></td><td>—</td><td>128k</td></tr>
+            <tr><td>构思 · 题材鉴别</td><td><select><option>deepseek-flash</option><option>deepseek-v4-pro</option></select></td><td>—</td><td>128k</td></tr>
+            <tr><td>深化构思 · 故事核</td><td><select><option>deepseek-v4-pro</option><option>deepseek-flash</option></select></td><td>高</td><td>128k</td></tr>
+            <tr><td>人物种子</td><td><select><option>deepseek-flash</option><option>deepseek-v4-pro</option></select></td><td>低</td><td>128k</td></tr>
+            <tr><td>全书规划 · 分卷</td><td><select><option>deepseek-v4-pro</option><option>deepseek-flash</option></select></td><td>高</td><td>128k</td></tr>
+            <tr><td>分章 · 章框架</td><td><select><option>deepseek-v4-pro</option><option>deepseek-flash</option></select></td><td>中</td><td>128k</td></tr>
+            <tr><td>初稿</td><td><select><option>qwen3:14b（本地）</option><option>deepseek-flash</option></select></td><td>—</td><td>32k</td></tr>
+            <tr><td>审查</td><td><select><option>deepseek-flash</option><option>qwen2.5:32b（本地）</option></select></td><td>低</td><td>128k</td></tr>
+            <tr><td>定稿 · 精修</td><td><select><option>qwen3:14b（本地）</option><option>deepseek-flash</option></select></td><td>—</td><td>32k</td></tr>
+            <tr><td>章摘要</td><td><select><option>deepseek-flash</option><option>qwen3:14b（本地）</option></select></td><td>—</td><td>128k</td></tr>
           </tbody>
         </table>
         <p class="sub" style="margin-top:12px">路由改动即时生效，并作用于本书后续环节；回退链可在模型失败时自动降级到备用模型。</p>
@@ -1387,9 +1387,9 @@ ul{list-style:none}
         <table class="route-table">
           <thead><tr><th>任务</th><th>状态</th><th>模型</th><th>tokens</th><th>耗时</th></tr></thead>
           <tbody>
-            <tr><td>第 37 章 · 章节框架</td><td><span class="badge badge-jade">完成</span></td><td>deepseek-reasoner</td><td>8.2k</td><td>21s</td></tr>
+            <tr><td>第 37 章 · 章节框架</td><td><span class="badge badge-jade">完成</span></td><td>deepseek-v4-pro</td><td>8.2k</td><td>21s</td></tr>
             <tr><td>第 37 章 · 初稿</td><td><span class="badge badge-jade">完成</span></td><td>qwen3:14b</td><td>本地</td><td>1m 42s</td></tr>
-            <tr><td>第 37 章 · 审查</td><td><span class="badge badge-jade">完成</span></td><td>deepseek-chat</td><td>12.4k</td><td>18s</td></tr>
+            <tr><td>第 37 章 · 审查</td><td><span class="badge badge-jade">完成</span></td><td>deepseek-flash</td><td>12.4k</td><td>18s</td></tr>
             <tr><td>第 37 章 · 定稿</td><td><span class="badge badge-jade">完成</span></td><td>qwen3:14b</td><td>本地</td><td>1m 08s</td></tr>
             <tr><td>第 38 章 · 一键推进（1/1）</td><td><span class="badge badge-gold">排队中</span></td><td>按路由</td><td>—</td><td>—</td></tr>
           </tbody>
@@ -1477,7 +1477,7 @@ ul{list-style:none}
           <div class="p-card">
             <div style="display:flex;gap:6px;align-items:center;margin-bottom:4px">
               <span class="badge badge-accent" style="font-size:10px">待确认</span>
-              <span style="font-size:10px;color:var(--ink-3)">deepseek-reasoner · 612 字</span>
+              <span style="font-size:10px;color:var(--ink-3)">deepseek-v4-pro · 612 字</span>
             </div>
             <h4>第 37 章《灶火》· 章节框架</h4>
             <div class="p-row"><span>本章主线</span><span>拿通行木牌，换出白鸦</span></div>

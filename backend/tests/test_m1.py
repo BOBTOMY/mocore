@@ -147,7 +147,8 @@ def test_provider_crud_key_encryption_and_routes(client):
     assert ds["id"] == "pv_deepseek"
     assert ds["has_key"] is False and ds["key_masked"] is None
     assert ds["protocol_label"] == "OpenAI 兼容"
-    assert {m["id"] for m in ds["models"]} == {"deepseek-reasoner", "deepseek-chat"}
+    assert ds["thinking_mode"] == "deepseek" and ds["base_url"] == "https://api.deepseek.com"
+    assert {m["id"] for m in ds["models"]} == {"deepseek-flash", "deepseek-v4-pro"}
     assert any(t["key"] == "ollama" for t in c.get("/api/models/templates").json()["items"])
 
     # 填 Key：接口只回掩码，落盘是密文
@@ -184,7 +185,7 @@ def test_provider_crud_key_encryption_and_routes(client):
     assert c.put("/api/models/routes", json={"mode": "fine", "routes": bad}).status_code == 422
 
     # 统一模型模式
-    r = c.put("/api/models/routes", json={"mode": "unified", "unified": {"provider": "pv_deepseek", "model": "deepseek-chat"}})
+    r = c.put("/api/models/routes", json={"mode": "unified", "unified": {"provider": "pv_deepseek", "model": "deepseek-flash"}})
     assert r.status_code == 200 and r.json()["mode"] == "unified"
     # 切回精细模式（保留刚才的 routes）
     r = c.put("/api/models/routes", json={"mode": "fine", "routes": table})
@@ -193,7 +194,7 @@ def test_provider_crud_key_encryption_and_routes(client):
     # 仍被路由引用的服务商不能删
     r = c.delete(f"/api/models/providers/{ollama['id']}")
     assert r.status_code == 409
-    table["draft"] = {"provider": "pv_deepseek", "model": "deepseek-chat"}
+    table["draft"] = {"provider": "pv_deepseek", "model": "deepseek-flash"}
     assert c.put("/api/models/routes", json={"mode": "fine", "routes": table}).status_code == 200
     assert c.delete(f"/api/models/providers/{ollama['id']}").status_code == 204
 
@@ -211,7 +212,7 @@ def test_provider_test_and_discover_endpoints(client, monkeypatch):
     from app.services import llm
 
     async def fake_test(provider):
-        return {"ok": True, "latency_ms": 88, "message": f"已连接 {provider['name']}", "models": ["deepseek-chat"]}
+        return {"ok": True, "latency_ms": 88, "message": f"已连接 {provider['name']}", "models": ["deepseek-flash"]}
 
     async def fake_discover(provider):
         return ["qwen3:14b", "llama3.1:8b"]
@@ -248,9 +249,12 @@ def test_openai_stream_adapter_parsing(client, monkeypatch):
         "data: [DONE]\n\n"
     )
 
+    captured: list[dict] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/chat/completions")
         assert request.headers["authorization"] == "Bearer sk-x"
+        captured.append(json.loads(request.content))
         return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
 
     real_client = llm._client
@@ -284,6 +288,169 @@ def test_openai_stream_adapter_parsing(client, monkeypatch):
     assert events[-1]["usage"] == {"prompt_tokens": 11, "completion_tokens": 7}
     assert events[-1]["finish_reason"] == "stop"
     assert real_client is not None
+    # 非 DeepSeek 服务商：不带 thinking / reasoning_effort，temperature 正常发送
+    body = captured[0]
+    assert "thinking" not in body and "reasoning_effort" not in body
+    assert body["temperature"] == 0.8
+
+
+def test_deepseek_thinking_payload_and_route_validation(client, monkeypatch):
+    """对齐 DeepSeek 当前接口：flash / v4-pro；thinking.type 开关 + reasoning_effort high/max。"""
+    c, _ = client
+    _setup(c)
+    import asyncio
+
+    import httpx
+
+    from app.core import crypto
+    from app.services import llm
+
+    # 1) 模板：当前官方两款模型 + 1M 上下文 / 384K 输出，不再带静态 reasoning 标记
+    tpl = next(t for t in c.get("/api/models/templates").json()["items"] if t["key"] == "deepseek")
+    assert tpl["base_url"] == "https://api.deepseek.com" and tpl["thinking_mode"] == "deepseek"
+    models = {m["id"]: m for m in tpl["models"]}
+    assert set(models) == {"deepseek-flash", "deepseek-v4-pro"}
+    for m in models.values():
+        assert m["context_window"] == 1000000 and m["max_output"] == 384000 and m["supports_structured"] is True
+        assert "reasoning" not in m
+
+    # 2) 路由校验：thinking 只接受 off / high / max；旧 reasoning 归一为思考·高
+    routes = c.get("/api/models/routes").json()
+    table = {k: dict(v) for k, v in routes["routes"].items()}
+    table["concept"] = {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "max"}
+    table["idea"] = {"provider": "pv_deepseek", "model": "deepseek-flash", "reasoning": "low"}
+    r = c.put("/api/models/routes", json={"mode": "fine", "routes": table})
+    assert r.status_code == 200, r.text
+    saved = r.json()["routes"]
+    assert saved["concept"] == {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "max"}
+    assert saved["idea"] == {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "high"}
+    bad = dict(table)
+    bad["draft"] = {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "low"}
+    assert c.put("/api/models/routes", json={"mode": "fine", "routes": bad}).status_code == 422
+
+    # 3) 网关请求体：非思考 / 思考·高 / 思考·最高；思考模式下不发送 temperature
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        sse = 'data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(llm, "_client", lambda timeout_read=60.0: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+    provider = {
+        "id": "pv_deepseek",
+        "name": "DeepSeek",
+        "protocol": "openai",
+        "base_url": "https://api.deepseek.com",
+        "thinking_mode": "deepseek",
+        "api_key_enc": crypto.encrypt_secret("sk-x", "provider:pv_deepseek"),
+        "models": [{"id": "deepseek-flash"}, {"id": "deepseek-v4-pro"}],
+    }
+
+    async def call(model: dict, temperature: float | None = 0.7):
+        async for _ in llm.stream_chat(provider, model, [{"role": "user", "content": "hi"}], temperature=temperature):
+            pass
+
+    asyncio.run(call({"id": "deepseek-flash", "thinking": "off"}))
+    p_off = captured[-1]
+    assert p_off["thinking"] == {"type": "disabled"} and "reasoning_effort" not in p_off
+    assert p_off["temperature"] == 0.7
+    assert p_off["model"] == "deepseek-flash"
+
+    asyncio.run(call({"id": "deepseek-v4-pro", "thinking": "high"}))
+    p_high = captured[-1]
+    assert p_high["thinking"] == {"type": "enabled"} and p_high["reasoning_effort"] == "high"
+    assert "temperature" not in p_high and p_high["model"] == "deepseek-v4-pro"
+
+    asyncio.run(call({"id": "deepseek-v4-pro", "thinking": "max"}))
+    assert captured[-1]["reasoning_effort"] == "max"
+
+
+def test_legacy_deepseek_config_migration(tmp_path, monkeypatch):
+    """旧版默认配置（deepseek-chat / deepseek-reasoner、/v1、reasoning 低中高）启动时自动迁移，且幂等。"""
+    import yaml
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("MOCORE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("MOCORE_BOOKS_DIR", raising=False)
+    monkeypatch.delenv("MOCORE_FRONTEND_DIR", raising=False)
+    monkeypatch.delenv("MOCORE_MASTER_KEY", raising=False)
+    for name in [m for m in sys.modules if m == "app" or m.startswith("app.")]:
+        del sys.modules[name]
+
+    from app.core.config import settings
+
+    settings.settings_dir.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "data" / "settings" / "providers.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "providers": [
+                    {
+                        "id": "pv_deepseek",
+                        "name": "DeepSeek",
+                        "protocol": "openai",
+                        "base_url": "https://api.deepseek.com/v1",
+                        "api_key_enc": None,
+                        "default": True,
+                        "models": [
+                            {"id": "deepseek-reasoner", "label": "DeepSeek Reasoner", "context_window": 128000, "max_output": 65536, "supports_structured": True, "reasoning": "high"},
+                            {"id": "deepseek-chat", "label": "DeepSeek Chat", "context_window": 128000, "max_output": 8192, "supports_structured": True},
+                        ],
+                    },
+                    {
+                        "id": "pv_custom",
+                        "name": "中转站",
+                        "protocol": "openai",
+                        "base_url": "https://relay.example.com/v1",
+                        "api_key_enc": None,
+                        "default": False,
+                        "models": [{"id": "deepseek-chat", "label": "custom"}],
+                    },
+                ]
+            },
+            allow_unicode=True,
+        ),
+        "utf-8",
+    )
+    (tmp_path / "data" / "settings" / "routes.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "mode": "fine",
+                "routes": {
+                    "idea": {"provider": "pv_deepseek", "model": "deepseek-chat"},
+                    "concept": {"provider": "pv_deepseek", "model": "deepseek-reasoner", "reasoning": "medium"},
+                    "draft": {"provider": "pv_custom", "model": "deepseek-chat"},
+                },
+                "unified": {"provider": "pv_deepseek", "model": "deepseek-chat"},
+            },
+            allow_unicode=True,
+        ),
+        "utf-8",
+    )
+
+    from app.main import app
+
+    with TestClient(app):
+        from app.services import model_store
+
+        p = model_store.find_provider("pv_deepseek")
+        assert p["thinking_mode"] == "deepseek"
+        assert p["base_url"] == "https://api.deepseek.com"
+        assert [m["id"] for m in p["models"]] == ["deepseek-v4-pro", "deepseek-flash"]
+        pro, flash = p["models"]
+        assert pro["context_window"] == 1000000 and pro["max_output"] == 384000 and "reasoning" not in pro
+        assert flash["context_window"] == 1000000 and flash["max_output"] == 384000 and "reasoning" not in flash
+        assert model_store.find_provider("pv_custom")["models"] == [{"id": "deepseek-chat", "label": "custom"}]
+
+        cfg = model_store.get_routes_config()
+        assert cfg["routes"]["idea"] == {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"}
+        assert cfg["routes"]["concept"] == {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "high"}
+        assert cfg["unified"] == {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"}
+        assert cfg["routes"]["draft"] == {"provider": "pv_custom", "model": "deepseek-chat"}
+
+        # 幂等：再跑一次不再改动
+        assert model_store.migrate_legacy_models() is False
 
 
 # ------------------------------------------------------------------- pipeline
@@ -324,7 +491,7 @@ def test_pipeline_idea_concept_flow(client, monkeypatch):
     assert names[0] == "meta" and names[-1] == "done"
     assert "thinking" in names and names.count("delta") >= 2
     meta = events[0][1]
-    assert meta["stage"] == "idea" and meta["model"] == "deepseek-chat" and meta["rev"] == 1
+    assert meta["stage"] == "idea" and meta["model"] == "deepseek-flash" and meta["rev"] == 1
     assert "idea_common.md" in meta["rules"] and "idea_shuang-gan.md" in meta["rules"]
     delta_text = "".join(d["text"] for n, d in events if n == "delta")
     assert delta_text.strip() == IDEA_TEXT.strip()
@@ -338,7 +505,7 @@ def test_pipeline_idea_concept_flow(client, monkeypatch):
     idea_file = book_dir / "stages" / "01-idea.md"
     assert idea_file.is_file()
     raw = idea_file.read_text("utf-8")
-    assert raw.startswith("---\n") and "status: awaiting_confirm" in raw and "deepseek-chat" in raw
+    assert raw.startswith("---\n") and "status: awaiting_confirm" in raw and "deepseek-flash" in raw
     assert c.get(f"/api/projects/{pid}").json()["current_stage"] == "idea"
     # 用量记录
     usage_lines = (book_dir / ".mocore" / "usage.jsonl").read_text("utf-8").strip().splitlines()

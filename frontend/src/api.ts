@@ -113,6 +113,7 @@ export interface Provider {
   protocol_label: string
   kind: 'cloud' | 'local' | string
   base_url: string
+  thinking_mode?: string | null
   default: boolean
   has_key: boolean
   key_masked: string | null
@@ -125,6 +126,7 @@ export interface ProviderTemplate {
   name: string
   protocol: string
   base_url: string
+  thinking_mode?: string | null
   models: ModelInfo[]
 }
 
@@ -137,6 +139,9 @@ export interface TaskDef {
 export interface RouteRef {
   provider: string
   model: string
+  /** DeepSeek 思考模式：off = 非思考，high / max = 思考开启 + 强度（缺省按默认：思考·高） */
+  thinking?: string
+  /** 旧版字段（仅兼容读取） */
   reasoning?: string
 }
 

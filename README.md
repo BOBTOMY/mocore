@@ -47,11 +47,11 @@
 
 | 模块 | 说明 |
 |---|---|
-| 模型服务管理 | `/settings/models`：服务商卡片（协议、Base URL、Key 掩码、模型 chips）、新增 / 编辑 / 删除（被路由引用时拒绝并提示）；内置 DeepSeek / Kimi / 通义千问 / 豆包 / 智谱 / MiniMax / OpenAI / Anthropic / Ollama 模板，模型可手填或自动发现 |
+| 模型服务管理 | `/settings/models`：服务商卡片（协议、Base URL、Key 掩码、模型 chips）、新增 / 编辑 / 删除（被路由引用时拒绝并提示）；内置 DeepSeek / Kimi / 通义千问 / 豆包 / 智谱 / MiniMax / OpenAI / Anthropic / Ollama 模板，模型可手填或自动发现。DeepSeek 模板为官方当前 `deepseek-flash`（V4.1 Flash）/ `deepseek-v4-pro`（V4 Pro），Base URL `https://api.deepseek.com`，1M 上下文 / 384K 输出，支持思考与非思考模式；旧版 `deepseek-chat` / `deepseek-reasoner` 配置首次启动自动迁移 |
 | API Key 加密 | AES-256-GCM，密文 `enc:v1:` + 随机 nonce，AAD 绑定 `provider:{id}`；主密钥取 `MOCORE_MASTER_KEY`（base64 32 字节），未设置则自动生成 `<data>/settings/.master_key`（0600）；界面与日志只出现掩码 `sk-****abcd` |
 | 连通性测试 / 模型发现 | 测试连接返回可用状态与耗时；OpenAI 兼容走 `/models`（不支持时退化为 1-token 对话探测），Ollama 走 `/api/tags`，Anthropic 走 1-token 探测 |
-| 任务路由 | `[统一模型]` / `[按任务精细分配]` 一键切换；10 个任务（构思、深化、人物种子、分卷架构、章目录、章框架、初稿、审查、定稿、摘要）各自可选服务商 + 模型，推理型模型可设思考强度（低 / 中 / 高）；改完即保存，校验服务商/模型存在 |
-| 模型网关 | 统一异步流式接口：OpenAI 兼容（`/chat/completions`，解析 `delta.content` 与 `reasoning_content` 思考流）、Anthropic（`/v1/messages`）、Ollama（`/api/chat` NDJSON）；首 token 前对 429 / 5xx / 网络错误自动重试 2 次 |
+| 任务路由 | `[统一模型]` / `[按任务精细分配]` 一键切换；10 个任务（构思、深化、人物种子、分卷架构、章目录、章框架、初稿、审查、定稿、摘要）各自可选服务商 + 模型；DeepSeek 服务商可按任务设思考模式（默认（思考·高）/ 非思考 / 思考·高 / 思考·最高，对应官方 `thinking.type` 与 `reasoning_effort: high / max`）；改完即保存，校验服务商/模型存在 |
+| 模型网关 | 统一异步流式接口：OpenAI 兼容（`/chat/completions`，解析 `delta.content` 与 `reasoning_content` 思考流）、Anthropic（`/v1/messages`）、Ollama（`/api/chat` NDJSON）；**DeepSeek 对齐官方当前接口**：按任务发送 `thinking: {type: enabled/disabled}` 与 `reasoning_effort: high|max`（思考模式下不传 temperature）；首 token 前对 429 / 5xx / 网络错误自动重试 2 次 |
 | 规则包 | `backend/app/rules/builtin/`：构思、深化各含 1 份通用 + 3 条线路（爽感 / 质感 / 情感）规则文件，深化另带文风锚定卡规范；生成时按「通用 → 线路 → 文风卡规范」拼成系统提示词。同名文件若在 `<data_dir>/rules/` 有自定义覆盖，则优先读自定义（M6） |
 | 工作台 | `/projects/:id/workspace`：九环节步进器 + 三栏（作品信息与四锚点 / 产出流 / 记忆库概览：四本账计数、待确认数与「打开记忆库」入口）；流式输出实时渲染 Markdown，思考过程只显示字数不入稿；生成中可随时停止；产物卡分「未开始 / 生成中 / 待确认 / 被拦截 / 已确认」五态；底部输入框写修改意见即带上一版产物重做；已确认产物折叠展示可展开全文 |
 | G01 深化缺项门控 | 深化产物必须具备故事核四问、红海检测、书名与简介、前三章方向、文风锚定卡五个小节且正文 ≥ 200 字，缺项则停在「被拦截」，不能确认，只能重新生成或提修改意见补齐 |

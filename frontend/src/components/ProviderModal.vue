@@ -11,6 +11,7 @@ const templateKey = ref('')
 const name = ref(props.provider?.name ?? '')
 const protocol = ref(props.provider?.protocol ?? 'openai')
 const baseUrl = ref(props.provider?.base_url ?? '')
+const thinkingMode = ref<string | null>(props.provider?.thinking_mode ?? null)
 const apiKey = ref('')
 const clearKey = ref(false)
 const modelsText = ref(modelsToText(props.provider?.models ?? []))
@@ -52,6 +53,7 @@ function applyTemplate(key: string) {
   name.value = tpl.name
   protocol.value = tpl.protocol
   baseUrl.value = tpl.base_url
+  thinkingMode.value = tpl.thinking_mode ?? null
   modelsText.value = modelsToText(tpl.models)
   apiKey.value = ''
 }
@@ -75,6 +77,7 @@ async function submit() {
         protocol: protocol.value,
         base_url: baseUrl.value.trim(),
         models,
+        thinking_mode: thinkingMode.value,
       }
       if (apiKey.value.trim()) payload.api_key = apiKey.value.trim()
       else if (clearKey.value) payload.api_key = ''
@@ -89,6 +92,7 @@ async function submit() {
         protocol: protocol.value,
         base_url: baseUrl.value.trim(),
         models,
+        thinking_mode: thinkingMode.value,
       }
       if (apiKey.value.trim()) payload.api_key = apiKey.value.trim()
       const saved = await api<Provider>('/models/providers', { method: 'POST', body: JSON.stringify(payload) })
@@ -129,9 +133,9 @@ async function submit() {
       </div>
 
       <label class="field-label" for="pv-base">Base URL</label>
-      <input id="pv-base" v-model="baseUrl" class="input mono" spellcheck="false" placeholder="https://api.deepseek.com/v1" />
+      <input id="pv-base" v-model="baseUrl" class="input mono" spellcheck="false" placeholder="https://api.deepseek.com" />
       <p class="field-hint">
-        OpenAI 兼容地址通常以 <span class="mono">/v1</span> 结尾；Ollama 填到端口即可，例如 <span class="mono">http://192.168.1.10:11434</span>。以厂商最新文档为准。
+        DeepSeek 官方 OpenAI 兼容地址就是 <span class="mono">https://api.deepseek.com</span>（无需 <span class="mono">/v1</span>）；其他兼容网关通常以 <span class="mono">/v1</span> 结尾；Ollama 填到端口即可，例如 <span class="mono">http://192.168.1.10:11434</span>。以厂商最新文档为准。
       </p>
 
       <label class="field-label" for="pv-key">
@@ -162,7 +166,7 @@ async function submit() {
         class="textarea mono"
         rows="4"
         spellcheck="false"
-        placeholder="deepseek-chat | DeepSeek Chat&#10;deepseek-reasoner | DeepSeek Reasoner"
+        placeholder="deepseek-flash | DeepSeek V4.1 Flash&#10;deepseek-v4-pro | DeepSeek V4 Pro"
       ></textarea>
       <p class="field-hint">保存后可在卡片上用「发现模型 / 测试连接」自动补齐或核对；Ollama 请保存后点「发现模型」。</p>
 

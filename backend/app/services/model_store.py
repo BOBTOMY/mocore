@@ -12,6 +12,7 @@ import re
 import secrets
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 import yaml
@@ -39,6 +40,10 @@ TASKS: list[dict[str, str]] = [
     {"id": "summary", "label": "章节摘要", "desc": "定稿后的结构化摘要"},
 ]
 TASK_IDS = [t["id"] for t in TASKS]
+# 新版「思考模式」：off = 非思考，high / max = 思考开启 + 强度
+# （对齐 DeepSeek 官方接口：thinking.type = enabled / disabled，reasoning_effort 只认 high / max）
+THINKING_LEVELS = ("off", "high", "max")
+# 旧版「思考强度」字段，仅用于读取旧配置时归一化到 thinking，不再写出
 REASONING_LEVELS = ("low", "medium", "high")
 
 # 服务商预填模板（不含 Key；以厂商最新文档为准）
@@ -47,10 +52,11 @@ PROVIDER_TEMPLATES: list[dict[str, Any]] = [
         "key": "deepseek",
         "name": "DeepSeek",
         "protocol": "openai",
-        "base_url": "https://api.deepseek.com/v1",
+        "base_url": "https://api.deepseek.com",
+        "thinking_mode": "deepseek",
         "models": [
-            {"id": "deepseek-reasoner", "label": "DeepSeek Reasoner", "context_window": 128000, "max_output": 65536, "supports_structured": True, "reasoning": "high"},
-            {"id": "deepseek-chat", "label": "DeepSeek Chat", "context_window": 128000, "max_output": 8192, "supports_structured": True},
+            {"id": "deepseek-flash", "label": "DeepSeek V4.1 Flash", "context_window": 1000000, "max_output": 384000, "supports_structured": True},
+            {"id": "deepseek-v4-pro", "label": "DeepSeek V4 Pro", "context_window": 1000000, "max_output": 384000, "supports_structured": True},
         ],
     },
     {
@@ -117,7 +123,13 @@ PROVIDER_TEMPLATES: list[dict[str, Any]] = [
 ]
 
 PROVIDER_ID_RE = re.compile(r"^pv_[0-9a-z]{6}$")
-_UNIFIED_DEFAULT = {"provider": "pv_deepseek", "model": "deepseek-chat"}
+_UNIFIED_DEFAULT = {"provider": "pv_deepseek", "model": "deepseek-flash", "thinking": "off"}
+
+# DeepSeek 官方当前两款模型（见 https://api-docs.deepseek.com/zh-cn/quick_start/pricing/）
+_DEEPSEEK_LEGACY_MODEL_IDS: dict[str, str] = {
+    "deepseek-reasoner": "deepseek-v4-pro",
+    "deepseek-chat": "deepseek-flash",
+}
 
 
 class ModelConfigError(Exception):
@@ -188,6 +200,7 @@ def public_provider(p: dict[str, Any]) -> dict[str, Any]:
         "protocol_label": PROTOCOLS.get(str(p.get("protocol")), str(p.get("protocol"))),
         "kind": "local" if p.get("protocol") == "ollama" else "cloud",
         "base_url": p.get("base_url"),
+        "thinking_mode": p.get("thinking_mode"),
         "default": bool(p.get("default")),
         "has_key": bool(key),
         "key_masked": mask_secret(key),
@@ -244,6 +257,12 @@ def _validate_provider_fields(name: str, protocol: str, base_url: str) -> tuple[
     return name, protocol, base_url
 
 
+def _clean_thinking_mode(value: Any) -> str | None:
+    """服务商是否支持 DeepSeek 风格思考开关（thinking / reasoning_effort 请求字段）。"""
+    mode = str(value or "").strip()
+    return mode if mode in ("deepseek",) else None
+
+
 def create_provider(payload: dict[str, Any]) -> dict[str, Any]:
     name, protocol, base_url = _validate_provider_fields(
         str(payload.get("name") or ""), str(payload.get("protocol") or "openai"), str(payload.get("base_url") or "")
@@ -265,6 +284,9 @@ def create_provider(payload: dict[str, Any]) -> dict[str, Any]:
         "default": not providers,
         "models": _clean_models(payload.get("models")),
     }
+    thinking_mode = _clean_thinking_mode(payload.get("thinking_mode"))
+    if thinking_mode:
+        item["thinking_mode"] = thinking_mode
     api_key = str(payload.get("api_key") or "").strip()
     if api_key:
         item["api_key_enc"] = encrypt_secret(api_key, f"provider:{pid}")
@@ -284,6 +306,12 @@ def update_provider(provider_id: str, payload: dict[str, Any], provided: set[str
     base_url = str(payload.get("base_url", target.get("base_url")) or "")
     name, protocol, base_url = _validate_provider_fields(name, protocol, base_url)
     target.update({"name": name, "protocol": protocol, "base_url": base_url})
+    if "thinking_mode" in provided:
+        thinking_mode = _clean_thinking_mode(payload.get("thinking_mode"))
+        if thinking_mode:
+            target["thinking_mode"] = thinking_mode
+        else:
+            target.pop("thinking_mode", None)
 
     if "api_key" in provided:
         api_key = str(payload.get("api_key") or "").strip()
@@ -358,9 +386,15 @@ def _validate_route_ref(ref: Any, providers: dict[str, dict[str, Any]], label: s
     if models and not any(m.get("id") == mid for m in models):
         raise ModelConfigError(f"{label}：服务商「{provider.get('name')}」下没有模型 {mid}", "INVALID")
     out: dict[str, Any] = {"provider": pid, "model": mid}
-    reasoning = ref.get("reasoning")
-    if reasoning in REASONING_LEVELS:
-        out["reasoning"] = reasoning
+    thinking = ref.get("thinking")
+    if thinking in (None, ""):
+        # 兼容旧配置：reasoning=low/medium/high 一律归一为「思考·高」（对齐 DeepSeek：low/medium 视为 high）
+        if ref.get("reasoning") in REASONING_LEVELS:
+            out["thinking"] = "high"
+    elif thinking in THINKING_LEVELS:
+        out["thinking"] = thinking
+    else:
+        raise ModelConfigError(f"{label}：思考模式只能是 off / high / max 之一", "INVALID")
     return out
 
 
@@ -437,6 +471,7 @@ def resolve_task_route(purpose: str) -> tuple[dict[str, Any], str, dict[str, Any
         "context_window": int(model_meta.get("context_window") or 0),
         "max_output": int(model_meta.get("max_output") or 0),
         "reasoning": ref.get("reasoning") or model_meta.get("reasoning"),
+        "thinking": ref.get("thinking"),
     }
     return provider, model_id, meta
 
@@ -456,3 +491,129 @@ def route_summary(purpose: str) -> dict[str, Any]:
             "ready": False,
             "reason": exc.message,
         }
+
+
+# ------------------------------------------------------------------ migrations
+
+
+def _deepseek_default_models() -> dict[str, dict[str, Any]]:
+    tpl = next((t for t in PROVIDER_TEMPLATES if t.get("key") == "deepseek"), None)
+    return {m["id"]: dict(m) for m in (tpl or {}).get("models", [])}
+
+
+def _is_deepseek_provider(p: dict[str, Any]) -> bool:
+    if p.get("protocol") != "openai":
+        return False
+    if p.get("id") == "pv_deepseek":
+        return True
+    host = (urlsplit(str(p.get("base_url") or "")).hostname or "").lower()
+    if host == "deepseek.com" or host.endswith(".deepseek.com"):
+        return True
+    return str(p.get("name") or "").strip().lower() == "deepseek"
+
+
+def _migrate_provider_models(models: list[Any]) -> tuple[list[dict[str, Any]], bool]:
+    defaults = _deepseek_default_models()
+    changed = False
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for m in models or []:
+        if not isinstance(m, dict) or not str(m.get("id") or "").strip():
+            changed = True
+            continue
+        mid = str(m["id"]).strip()
+        target_id = _DEEPSEEK_LEGACY_MODEL_IDS.get(mid, mid)
+        if target_id in seen:
+            changed = True
+            continue
+        seen.add(target_id)
+        if target_id != mid:
+            out.append(dict(defaults.get(target_id) or {"id": target_id, "label": target_id}))
+            changed = True
+        elif target_id in defaults and m != defaults[target_id]:
+            out.append(dict(defaults[target_id]))
+            changed = True
+        else:
+            out.append(dict(m))
+    return out, changed
+
+
+def _migrate_deepseek_provider(p: dict[str, Any]) -> bool:
+    changed = False
+    if p.get("thinking_mode") != "deepseek":
+        p["thinking_mode"] = "deepseek"
+        changed = True
+    base = str(p.get("base_url") or "").strip()
+    if base.rstrip("/") in ("https://api.deepseek.com/v1", "http://api.deepseek.com/v1"):
+        p["base_url"] = "https://api.deepseek.com"
+        changed = True
+    models, models_changed = _migrate_provider_models(list(p.get("models") or []))
+    if models_changed:
+        p["models"] = models
+        changed = True
+    return changed
+
+
+def _migrate_route_ref(ref: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    out: dict[str, Any] = {"provider": ref.get("provider"), "model": ref.get("model")}
+    mid = str(ref.get("model") or "")
+    thinking = ref.get("thinking")
+    if thinking in THINKING_LEVELS:
+        out["thinking"] = thinking
+    elif ref.get("reasoning") in REASONING_LEVELS:
+        out["thinking"] = "high"
+    if mid in _DEEPSEEK_LEGACY_MODEL_IDS:
+        out["model"] = _DEEPSEEK_LEGACY_MODEL_IDS[mid]
+        if "thinking" not in out:
+            # 旧的非思考模型（deepseek-chat）保持非思考；旧的推理模型（deepseek-reasoner）默认思考·高
+            out["thinking"] = "high" if mid == "deepseek-reasoner" else "off"
+    return out, out != ref
+
+
+def migrate_legacy_models() -> bool:
+    """把旧版 DeepSeek 默认配置迁到当前官方接口（幂等，文件不存在时什么都不做）。
+
+    - 模型：``deepseek-chat`` → ``deepseek-flash``，``deepseek-reasoner`` → ``deepseek-v4-pro``（元信息更新为 1M 上下文 / 384K 输出）
+    - Base URL：``https://api.deepseek.com/v1`` → ``https://api.deepseek.com``
+    - 服务商标记 ``thinking_mode: deepseek``（模型网关据此发送 ``thinking`` / ``reasoning_effort``）
+    - 路由：旧 ``reasoning``（low/medium/high）→ ``thinking``（off / high / max）；旧 chat 路由保持非思考，旧 reasoner 路由为思考·高
+    """
+    changed = False
+    providers = load_providers()
+    ds_ids: set[str] = set()
+    if providers:
+        providers_changed = False
+        for p in providers:
+            if _is_deepseek_provider(p):
+                ds_ids.add(str(p.get("id")))
+                if _migrate_deepseek_provider(p):
+                    providers_changed = True
+        if providers_changed:
+            save_providers(providers)
+            changed = True
+
+    path = settings.routes_path
+    if not path.exists():
+        return changed
+    data = _read_yaml(path)
+    if not data:
+        return changed
+    routes_changed = False
+    routes = data.get("routes")
+    if isinstance(routes, dict):
+        for tid, ref in list(routes.items()):
+            if isinstance(ref, dict) and str(ref.get("provider")) in ds_ids:
+                new_ref, c = _migrate_route_ref(ref)
+                if c:
+                    routes[tid] = new_ref
+                    routes_changed = True
+    unified = data.get("unified")
+    if isinstance(unified, dict) and str(unified.get("provider")) in ds_ids:
+        new_unified, c = _migrate_route_ref(unified)
+        if c:
+            data["unified"] = new_unified
+            routes_changed = True
+    if routes_changed:
+        _write_yaml(path, data)
+        changed = True
+    return changed

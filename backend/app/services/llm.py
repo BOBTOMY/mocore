@@ -113,10 +113,23 @@ async def _stream_openai(
     temperature: float | None,
     max_tokens: int | None,
     key: str,
+    thinking: str | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     url = _join(str(provider["base_url"]), "chat/completions")
     payload: dict[str, Any] = {"model": model_id, "messages": messages, "stream": True}
-    if temperature is not None and "reasoner" not in model_id:
+    # DeepSeek 思考模式（https://api-docs.deepseek.com/zh-cn/guides/thinking_mode）：
+    #   thinking: {"type": "enabled" | "disabled"}，默认 enabled
+    #   reasoning_effort: "high" | "max"（low / medium 会被映射为 high）
+    #   思考模式下 temperature 等采样参数不生效，故不发送
+    thinking_on = False
+    if provider.get("thinking_mode") == "deepseek":
+        if thinking == "off":
+            payload["thinking"] = {"type": "disabled"}
+        else:
+            payload["thinking"] = {"type": "enabled"}
+            payload["reasoning_effort"] = thinking if thinking in ("high", "max") else "high"
+            thinking_on = True
+    if temperature is not None and not thinking_on and "reasoner" not in model_id:
         payload["temperature"] = temperature
     if max_tokens:
         payload["max_tokens"] = max_tokens
@@ -291,7 +304,9 @@ async def _stream_once(
                 client, provider, model_id, messages, temperature, max_tokens, key, int(model.get("context_window") or 0)
             )
         else:
-            gen = _stream_openai(client, provider, model_id, messages, temperature, max_tokens, key)
+            gen = _stream_openai(
+                client, provider, model_id, messages, temperature, max_tokens, key, thinking=model.get("thinking")
+            )
         async for event in gen:
             yield event
 
