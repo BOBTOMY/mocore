@@ -523,12 +523,14 @@ async def _g07_model_judge(project_id: str, no: int, genre_line: str, content: s
         ]
     )
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    # 判定器只要一个小 JSON（300 token）：强制关思考，否则思考模式的思维链会把额度全用光
+    judge_meta = {**model_meta, "thinking": "off"}
     buf: list[str] = []
     usage: dict[str, Any] = {}
     started = time.monotonic()
     finish_reason = "stop"
     try:
-        async for ev in llm.stream_chat(provider, model_meta, messages, temperature=0.0, max_tokens=G07_JUDGE_MAX_TOKENS):
+        async for ev in llm.stream_chat(provider, judge_meta, messages, temperature=0.0, max_tokens=G07_JUDGE_MAX_TOKENS):
             if ev.get("type") == "delta":
                 buf.append(ev.get("text") or "")
             elif ev.get("type") == "done":
@@ -1068,7 +1070,7 @@ def prepare_generate(project_id: str, no: int, stage: str, action: str, message:
         {"role": "system", "content": system},
         {"role": "user", "content": "\n".join(user_parts)},
     ]
-    max_tokens = min(int(model_meta.get("max_output") or 8192), MAX_TOKENS.get(stage, 8192))
+    max_tokens = llm.completion_max_tokens(provider, model_meta, cap=MAX_TOKENS.get(stage, 8192), unknown=8192)
 
     _active.add(key)
     return {
@@ -1170,7 +1172,7 @@ async def run_generation(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
 
         content = "".join(buf).strip()
         if not content:
-            raise llm.LLMError("模型没有返回任何正文，请重试或换一个模型", code="EMPTY_OUTPUT")
+            raise llm.LLMError(llm.empty_output_message(finish_reason, thinking_chars), code="EMPTY_OUTPUT")
 
         gate = _check_gate(project_id, item, stage, content, prep["genre_line"], prep["items"])
         # G07 轻量模型判定：程序规则通过但存在疑似信号时，用「审查」路由的模型（温度 0）再判一次；判定器失败不拦作者

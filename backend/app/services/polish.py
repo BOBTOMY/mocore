@@ -345,8 +345,8 @@ def _rewrite_messages(
     return [{"role": "system", "content": REWRITE_SYSTEM}, {"role": "user", "content": user}]
 
 
-def _max_tokens(meta: dict[str, Any]) -> int:
-    return min(int(meta.get("max_output") or 4096), 8192)
+def _max_tokens(provider: dict[str, Any], meta: dict[str, Any]) -> int:
+    return llm.completion_max_tokens(provider, meta, cap=8192, unknown=4096)
 
 
 def prepare_discuss(
@@ -368,7 +368,7 @@ def prepare_discuss(
         "model_meta": meta,
         "messages": _discuss_messages(art, label, selected, loc, messages),
         "temperature": 0.7,
-        "max_tokens": _max_tokens(meta),
+        "max_tokens": _max_tokens(provider, meta),
     }
 
 
@@ -397,7 +397,7 @@ def prepare_rewrite(
         "model_meta": meta,
         "messages": _rewrite_messages(art, label, selected, loc, instruction, reference),
         "temperature": 0.8,
-        "max_tokens": _max_tokens(meta),
+        "max_tokens": _max_tokens(provider, meta),
     }
 
 
@@ -596,7 +596,7 @@ async def run_stream(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         if prep["kind"] == "rewrite":
             full = _clean_rewrite(full)
         if not full:
-            raise llm.LLMError("模型没有返回任何内容，请重试或换一个模型", code="EMPTY_OUTPUT")
+            raise llm.LLMError(llm.empty_output_message(finish_reason, thinking_chars, noun="内容"), code="EMPTY_OUTPUT")
         _record_usage(prep, usage, int((time.monotonic() - started) * 1000), finish_reason, len(re.sub(r"\s+", "", full)))
         yield {"event": "done", "data": {"text": full, "finish_reason": finish_reason, "usage": usage}}
     except asyncio.CancelledError:

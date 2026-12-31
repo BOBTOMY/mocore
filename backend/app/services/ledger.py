@@ -907,11 +907,12 @@ async def extract_delta(project_id: str, no: int) -> dict[str, Any]:
         {"role": "system", "content": system},
         {"role": "user", "content": "\n".join(user_parts)},
     ]
-    max_tokens = min(int(model_meta.get("max_output") or 4096), 4096)
+    max_tokens = llm.completion_max_tokens(provider, model_meta, cap=4096, unknown=4096)
 
     _extract_active.add(key)
     started = time.monotonic()
     buf: list[str] = []
+    thinking_chars = 0
     usage: dict[str, Any] = {}
     finish = "stop"
     try:
@@ -921,6 +922,8 @@ async def extract_delta(project_id: str, no: int) -> dict[str, Any]:
             etype = ev.get("type")
             if etype == "delta":
                 buf.append(ev.get("text") or "")
+            elif etype == "thinking":
+                thinking_chars += len(ev.get("text") or "")
             elif etype == "done":
                 usage = ev.get("usage") or {}
                 finish = ev.get("finish_reason") or "stop"
@@ -932,7 +935,7 @@ async def extract_delta(project_id: str, no: int) -> dict[str, Any]:
     text = "".join(buf).strip()
     _record_usage(project_id, no, provider, model_id, usage, int((time.monotonic() - started) * 1000), finish)
     if not text:
-        raise LedgerError(422, "模型没有返回账本内容，请重试一次", code="LEDGER_PARSE")
+        raise LedgerError(422, llm.empty_output_message(finish, thinking_chars, noun="账本内容"), code="LEDGER_PARSE")
 
     delta = parse_delta(text)
     created = _apply_delta(project_id, no, delta, str(item.get("title") or ""))

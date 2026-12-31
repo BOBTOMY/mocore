@@ -558,7 +558,7 @@ def prepare_generate(project_id: str, stage: str, action: str, message: str) -> 
         {"role": "system", "content": system},
         {"role": "user", "content": "\n".join(user_parts)},
     ]
-    max_tokens = min(int(model_meta.get("max_output") or 4096), 8192)
+    max_tokens = llm.completion_max_tokens(provider, model_meta, cap=8192, unknown=4096)
 
     _active.add(key)
     return {
@@ -647,7 +647,7 @@ async def run_generation(prep: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
 
         content = "".join(buf).strip()
         if not content:
-            raise llm.LLMError("模型没有返回任何正文，请重试或换一个模型", code="EMPTY_OUTPUT")
+            raise llm.LLMError(llm.empty_output_message(finish_reason, thinking_chars), code="EMPTY_OUTPUT")
 
         gate = _check_gate(stage, content)
         status = "blocked" if (gate and not gate.get("ok")) else "awaiting_confirm"

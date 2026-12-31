@@ -29,6 +29,45 @@ class LLMError(Exception):
         self.status_code = status_code
 
 
+# DeepSeek 思考模式下 max_tokens 同时限制「思维链 + 最终回答」；官方默认 high 64K、max 128K。
+# 如果沿用非思考模式的 8K，长环节（章目录等）会把额度耗在思考上，最终 content 为空。
+DEEPSEEK_THINKING_MAX_TOKENS: dict[str, int] = {"high": 65536, "max": 131072}
+
+
+def completion_max_tokens(
+    provider: dict[str, Any], model_meta: dict[str, Any], *, cap: int = 8192, unknown: int = 4096
+) -> int:
+    """计算本次请求的 max_tokens。
+
+    - DeepSeek 思考模式（thinking != off）：按官方默认给足（high 64K / max 128K），且不超过模型 max_output；
+    - 其他情况：不超过模型 max_output 与调用方给的产出上限 cap（模型没写 max_output 时用 unknown）。
+    """
+    max_out = int(model_meta.get("max_output") or 0)
+    level = model_meta.get("thinking")
+    if provider.get("thinking_mode") == "deepseek" and level != "off":
+        want = DEEPSEEK_THINKING_MAX_TOKENS["max" if level == "max" else "high"]
+        return min(max_out, want) if max_out > 0 else want
+    return min(max_out or unknown, cap)
+
+
+def empty_output_message(finish_reason: str | None, thinking_chars: int = 0, *, noun: str = "正文") -> str:
+    """模型没有产出任何正文时，按结束原因给出可操作的提示（区分「思考耗尽额度」「被过滤」「只思考没写」）。"""
+    if finish_reason == "length":
+        if thinking_chars > 0:
+            return (
+                f"模型把输出额度用完了（已思考 {thinking_chars} 字，还没开始写{noun}）。"
+                f"请到「模型服务」把该环节的思考档位降到「高 / 关闭」，或换输出上限更大的模型后重试"
+            )
+        return f"模型输出达到长度上限，没有写出{noun}。请换一个输出上限更大的模型，或降低该环节的思考档位后重试"
+    if finish_reason == "content_filter":
+        return f"输出内容被模型服务的安全过滤拦截，没有返回{noun}。请调整表述或换一个模型后重试"
+    if finish_reason == "insufficient_system_resource":
+        return f"模型服务当前推理资源不足，生成被中断，没有返回{noun}。请稍后重试"
+    if thinking_chars > 0:
+        return f"模型只返回了思考过程，没有写出{noun}。请重试，或把该环节的思考档位调低 / 换一个模型"
+    return f"模型没有返回任何{noun}，请重试或换一个模型"
+
+
 def _client(timeout_read: float = READ_TIMEOUT) -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=httpx.Timeout(connect=CONNECT_TIMEOUT, read=timeout_read, write=15.0, pool=15.0))
 
@@ -54,6 +93,7 @@ def _norm_finish(reason: str | None) -> str:
         "length": "length",
         "max_tokens": "length",
         "content_filter": "content_filter",
+        "insufficient_system_resource": "insufficient_system_resource",
     }
     return mapping.get(reason, "stop" if reason not in ("error",) else "error")
 

@@ -611,3 +611,62 @@ def test_pipeline_missing_key_and_stream_error(client, monkeypatch):
     assert idea["status"] == "pending" and idea["has_artifact"] is False
     assert "401" in (idea["error"] or "")
     assert not (tmp_path / "data" / "novels" / pid / "stages" / "01-idea.md").exists()
+
+
+def test_deepseek_thinking_completion_budget_and_empty_output_hint():
+    """DeepSeek 思考模式 max_tokens 是思考+正文总预算：不能沿用 8K，否则长环节正文为空。"""
+    from app.services import llm
+
+    ds = {"thinking_mode": "deepseek"}
+    assert llm.completion_max_tokens(ds, {"max_output": 384000, "thinking": "high"}, cap=4096, unknown=8192) == 65536
+    assert llm.completion_max_tokens(ds, {"max_output": 384000, "thinking": "max"}, cap=8192) == 131072
+    assert llm.completion_max_tokens(ds, {"max_output": 384000, "thinking": None}, cap=8192) == 65536
+    assert llm.completion_max_tokens(ds, {"max_output": 384000, "thinking": "off"}, cap=4096, unknown=8192) == 4096
+    assert llm.completion_max_tokens(ds, {"max_output": 32768, "thinking": "high"}, cap=8192) == 32768
+    assert llm.completion_max_tokens(ds, {"thinking": "high"}, cap=8192) == 65536
+    # 非 DeepSeek 保持原逻辑：不超过模型上限与环节产出上限
+    plain = {"thinking_mode": ""}
+    assert llm.completion_max_tokens(plain, {"max_output": 384000, "thinking": "high"}, cap=8192, unknown=4096) == 8192
+    assert llm.completion_max_tokens(plain, {}, cap=8192, unknown=4096) == 4096
+    assert llm.completion_max_tokens(plain, {"max_output": 2048}, cap=8192) == 2048
+
+    assert llm._norm_finish("insufficient_system_resource") == "insufficient_system_resource"
+    assert llm._norm_finish("content_filter") == "content_filter"
+    msg = llm.empty_output_message("length", 1200)
+    assert "输出额度" in msg and "1200" in msg and "思考" in msg
+    assert "安全过滤" in llm.empty_output_message("content_filter", 0)
+    assert "资源不足" in llm.empty_output_message("insufficient_system_resource", 0)
+    assert "只返回了思考过程" in llm.empty_output_message("stop", 30)
+    assert "没有返回任何正文" in llm.empty_output_message("stop", 0)
+
+
+def test_empty_output_reports_thinking_exhausted_with_larger_budget(client, monkeypatch):
+    """思考把额度烧光时：请求要带足 64K 预算；若模型仍空正文（finish_reason=length），报错要说明原因。"""
+    c, _ = client
+    _setup(c)
+    _set_key(c)
+    project = _create_project(c)
+    pid = project["id"]
+
+    from app.services import llm, model_store
+
+    cfg = model_store.public_routes_config()
+    routes = dict(cfg["routes"])
+    routes["idea"] = {"provider": "pv_deepseek", "model": "deepseek-v4-pro", "thinking": "high"}
+    r = c.put("/api/models/routes", json={"mode": "fine", "routes": routes, "unified": cfg["unified"]})
+    assert r.status_code == 200, r.text
+
+    calls: list[dict] = []
+
+    async def fake_stream(provider, model, messages, *, temperature=0.8, max_tokens=None):
+        calls.append({"model": model.get("id"), "thinking": model.get("thinking"), "max_tokens": max_tokens})
+        yield {"type": "thinking", "text": "先列人物关系，再排卷……"}
+        yield {"type": "done", "finish_reason": "length", "usage": {"prompt_tokens": 100, "completion_tokens": 65536}}
+
+    monkeypatch.setattr(llm, "stream_chat", fake_stream)
+    events = _read_sse(c, f"/api/projects/{pid}/stages/idea/generate", {"action": "next"})
+    assert calls and calls[0]["model"] == "deepseek-v4-pro" and calls[0]["thinking"] == "high"
+    assert calls[0]["max_tokens"] == 65536
+    err = dict(events)["error"]
+    assert err["code"] == "EMPTY_OUTPUT"
+    assert "输出额度" in err["message"] and "思考档位" in err["message"] and "65536" not in err["message"]
