@@ -1,0 +1,5 @@
+#!/bin/bash
+
+### 应用设置页保存后由平台调用（包用户身份，不在 docker 组）。
+### 这里不执行 docker 命令；端口等向导值变更由 cmd/main 的 docker compose up -d 生效。
+exit 0

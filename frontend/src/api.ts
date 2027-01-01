@@ -14,6 +14,7 @@ export interface User {
 
 export interface SetupStatus {
   initialized: boolean
+  desktop?: boolean
   app: string
   version: string
   data_dir: string

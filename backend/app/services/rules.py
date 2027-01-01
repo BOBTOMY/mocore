@@ -4,11 +4,26 @@
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from ..core.config import settings
 
-RULES_DIR = Path(__file__).resolve().parent.parent / "rules" / "builtin"
+
+def _resolve_rules_dir() -> Path:
+    here = Path(__file__).resolve().parent.parent / "rules" / "builtin"
+    if here.is_dir():
+        return here
+    # PyInstaller 冻结包：数据文件放在 _MEIPASS/app/rules/builtin
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "app" / "rules" / "builtin"
+        if bundled.is_dir():
+            return bundled
+    return here
+
+
+RULES_DIR = _resolve_rules_dir()
 
 
 def custom_rules_dir() -> Path:

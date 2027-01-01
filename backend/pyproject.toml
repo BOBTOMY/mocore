@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mocore-backend"
-version = "0.1.0"
+version = "1.0.0"
 description = "墨核 MoCore 后端：私有化部署的长篇网文写作智能体"
 requires-python = ">=3.12"
 dependencies = [

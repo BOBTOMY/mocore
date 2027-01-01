@@ -147,8 +147,8 @@ onMounted(loadAll)
         <span class="dot" :class="{ bad: storage && !storage.writable }"></span>
         <span>存储：{{ shortBooksDir }}</span>
       </button>
-      <span class="user-chip">{{ auth.user?.username }}</span>
-      <button class="btn btn-text btn-sm" @click="logout">退出</button>
+      <span class="user-chip">{{ auth.desktop ? '本地模式' : auth.user?.username }}</span>
+      <button v-if="!auth.desktop" class="btn btn-text btn-sm" @click="logout">退出</button>
       <button class="btn btn-ghost btn-sm" title="导入 TXT 旧稿，按「第 N 章」自动切章作为新书继续写" @click="showImport = true">导入 TXT</button>
       <button class="btn btn-primary btn-sm" @click="showNew = true">＋ 新建作品</button>
     </header>

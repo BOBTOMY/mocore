@@ -13,6 +13,7 @@ M7：v1.0 收尾（一键推进、TXT 旧稿导入、手动新增章节）；
 from __future__ import annotations
 
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -34,7 +35,15 @@ async def lifespan(_: FastAPI):
     ensure_writable_dir(settings.books_dir)
     migrate_legacy_models()
     db.init_db()
+    if settings.desktop:
+        conn = db.connect()
+        try:
+            db.ensure_desktop_user(conn)
+        finally:
+            conn.close()
     yield
+    # 退出前把 WAL 合并回主库，避免直接杀进程后留下半截日志
+    db.checkpoint_wal()
 
 
 app = FastAPI(
@@ -68,7 +77,13 @@ api.include_router(polish.router)
 @api.get("/health", tags=["health"])
 def health() -> dict:
     ok, _ = ensure_writable_dir(settings.books_dir)
-    return {"status": "ok", "name": "mocore", "version": APP_VERSION, "books_dir_writable": ok}
+    return {
+        "status": "ok",
+        "name": "mocore",
+        "version": APP_VERSION,
+        "desktop": settings.desktop,
+        "books_dir_writable": ok,
+    }
 
 
 app.include_router(api)
@@ -80,6 +95,10 @@ def _frontend_dist() -> Path | None:
     env_dir = os.getenv("MOCORE_FRONTEND_DIR")
     if env_dir:
         candidates.append(Path(env_dir))
+    # PyInstaller 冻结包：前端静态资源与内置规则一起打进 _MEIPASS/frontend_dist
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "frontend_dist")
     candidates.append(here.parents[2] / "frontend" / "dist")  # 仓库内开发：<repo>/frontend/dist
     candidates.append(Path("/app/frontend/dist"))  # 容器内
     for candidate in candidates:

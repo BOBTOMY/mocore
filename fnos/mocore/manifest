@@ -1,0 +1,16 @@
+appname               = mocore
+version               = 1.0.0
+display_name          = 墨核 MoCore
+desc                  = 私有化部署的长篇网文写作智能体：八环节流水线、四本账、门控与规则包。书稿与模型 Key 只保存在你的飞牛 NAS 上，浏览器多端即用，模型接口完全自选（DeepSeek / OpenAI 兼容 / Ollama）。
+platform              = x86
+source                = thirdparty
+maintainer            = BOBTOMY
+maintainer_url        = https://github.com/BOBTOMY/mocore
+distributor           = BOBTOMY
+distributor_url       = https://github.com/BOBTOMY/mocore
+os_min_version        = 1.2.1200
+desktop_uidir         = ui
+desktop_applaunchname = mocore.Application
+service_port          = ${wizard_port}
+checkport             = true
+changelog             = 首个飞牛应用中心版本：单容器 Docker 部署；向导可改 Web 访问端口；书稿/配置持久化在应用数据目录；卸载可选保留或删除全部数据。

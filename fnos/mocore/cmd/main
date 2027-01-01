@@ -1,0 +1,48 @@
+#!/bin/bash
+
+set -e
+
+COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
+LOG_FILE="${TRIM_TEMP_LOGFILE:-/tmp/mocore-status.log}"
+
+is_docker_running() {
+    local RUNNING
+    RUNNING=$(docker compose -p "$TRIM_APPNAME" ps --format '{{.State}}' 2>/dev/null | grep -ci 'running')
+    [ "$RUNNING" -gt 0 ]
+}
+
+ensure_containers_created() {
+    cd "$COMPOSE_DIR" || return 1
+    # 每次 status 都执行 up -d：配置未变时是幂等的；向导里改了端口后 compose 会自行重建容器让新端口生效。
+    # 不能用「容器已存在就 return」，否则在应用设置里改的 wizard_port 进不了容器。
+    docker compose -p "$TRIM_APPNAME" up -d 2>&1
+    if [ $? -ne 0 ]; then
+        echo "Docker compose 创建或更新容器失败" >"$LOG_FILE"
+        return 1
+    fi
+    return 0
+}
+
+case "$1" in
+start)
+    exit 0
+    ;;
+stop)
+    # 停止动作由应用中心负责（docker 项目）
+    exit 0
+    ;;
+status)
+    if ! ensure_containers_created; then
+        exit 1
+    fi
+    if is_docker_running; then
+        exit 0
+    else
+        exit 3
+    fi
+    ;;
+*)
+    echo "unknown action: $1" >"$LOG_FILE"
+    exit 1
+    ;;
+esac

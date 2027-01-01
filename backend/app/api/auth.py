@@ -65,7 +65,8 @@ def _has_users(conn) -> bool:
 @router.get("/setup/status")
 def setup_status(conn=Depends(get_db)) -> dict:
     return {
-        "initialized": _has_users(conn),
+        "initialized": True if settings.desktop else _has_users(conn),
+        "desktop": settings.desktop,
         "app": APP_NAME,
         "version": APP_VERSION,
         "data_dir": str(settings.data_dir),
@@ -131,6 +132,8 @@ def logout(
     conn=Depends(get_db),
     mc_session: str | None = Cookie(default=None, alias=COOKIE_NAME),
 ) -> dict:
+    if settings.desktop:
+        return {"ok": True, "desktop": True}
     if mc_session:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(mc_session),))
         conn.commit()

@@ -1,0 +1,40 @@
+#!/bin/bash
+
+### 卸载完成后由平台调用。
+### 平台保留 TRIM_PKGVAR / TRIM_PKGHOME 目录本身，应用只清理自己创建的数据内容：
+### 向导选择 delete 时清空目录内容；选择 keep（默认）时保留书稿与配置。
+### 若仍有容器以其它 uid 写入而无权删除的文件，如实打印残留数量，不谎报成功。
+
+delete_contents() {
+    local d="$1"
+    [ -n "$d" ] || return 0
+    [ -d "$d" ] || return 0
+    rm -rf "$d"/* "$d"/.[!.]* 2>/dev/null
+    local left
+    left="$(ls -A "$d" 2>/dev/null | wc -l | tr -d ' ')"
+    if [ "${left:-0}" != "0" ]; then
+        echo "RESIDUAL_COUNT=$left in $d"
+        ls -A "$d" 2>/dev/null | head -3 | while read -r f; do
+            echo "RESIDUAL_SAMPLE=$d/$f"
+        done
+        return 1
+    fi
+    return 0
+}
+
+if [ "$wizard_data_action" = "delete" ]; then
+    echo "Deleting MoCore application data..."
+    for d in "${TRIM_PKGVAR:-}" "${TRIM_PKGHOME:-}"; do
+        [ -n "$d" ] || continue
+        [ -d "$d" ] || continue
+        if delete_contents "$d"; then
+            echo "Application data deleted: $d"
+        else
+            echo "Some application data in $d could not be removed; the platform keeps this directory."
+        fi
+    done
+else
+    echo "Keeping MoCore application data for future reinstallation."
+fi
+
+exit 0

@@ -1,0 +1,18 @@
+#!/bin/bash
+
+### 安装完成后由平台调用（包用户身份）。
+### 挂载源必须先存在：Docker 对不存在的绑定挂载源会以 root 建目录，
+### 而容器以包用户身份运行（compose 的 user: ${TRIM_UID}:${TRIM_GID}），
+### 这里由包用户自己创建数据目录，属主才与容器运行身份一致。
+
+set -e
+
+if [ -z "${TRIM_PKGVAR}" ]; then
+    echo "TRIM_PKGVAR is not set; cannot prepare application data directory" >"${TRIM_TEMP_LOGFILE:-/tmp/mocore-install.log}"
+    exit 1
+fi
+
+mkdir -p "${TRIM_PKGVAR}/data"
+
+echo "Prepared MoCore data directory: ${TRIM_PKGVAR}/data"
+exit 0

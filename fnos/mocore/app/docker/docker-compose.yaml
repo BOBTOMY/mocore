@@ -1,0 +1,21 @@
+services:
+  mocore:
+    container_name: mocore
+    image: ghcr.io/bobtomy/mocore:1.0.0
+    user: "${TRIM_UID}:${TRIM_GID}"
+    restart: unless-stopped
+    ports:
+      - "${wizard_port}:8787"
+    volumes:
+      - "${TRIM_PKGVAR}/data:/data"
+    environment:
+      - TZ=${TRIM_SYS_TIMEZONE}
+      - MOCORE_DATA_DIR=/data
+      - MOCORE_PORT=8787
+      - MOCORE_DEVICE_ID=${TRIM_SYS_MACHINE_ID}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8787/api/health', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

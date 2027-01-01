@@ -32,3 +32,11 @@ Thumbs.db
 
 # 日志
 *.log
+
+# 桌面 / 飞牛打包产物
+build/
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/binaries/mocore-server/
+*.fpk

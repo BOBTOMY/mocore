@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 
-from .core.config import settings
+from .core.config import DESKTOP_USERNAME, settings
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -46,3 +46,32 @@ def init_db() -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def ensure_desktop_user(conn: sqlite3.Connection) -> dict:
+    """桌面单机模式：确保本地管理员存在并返回它（不参与密码登录）。"""
+    row = conn.execute(
+        "SELECT id, username, role FROM users WHERE username = ?", (DESKTOP_USERNAME,)
+    ).fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT OR IGNORE INTO users (username, password_hash, role, created_at) VALUES (?, ?, 'admin', ?)",
+            (DESKTOP_USERNAME, "!desktop-no-password!", now_iso()),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, username, role FROM users WHERE username = ?", (DESKTOP_USERNAME,)
+        ).fetchone()
+    return {"id": row["id"], "username": row["username"], "role": row["role"]}
+
+
+def checkpoint_wal() -> None:
+    """退出前把 WAL 合并回主库（失败不影响退出）。"""
+    try:
+        conn = connect()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass

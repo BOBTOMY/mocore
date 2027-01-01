@@ -1,0 +1,13 @@
+{
+  "name": "mocore-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "墨核 MoCore Windows 桌面壳（Tauri 2）",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

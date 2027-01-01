@@ -38,6 +38,7 @@
 | [docs/05-飞牛NAS部署指南.md](docs/05-飞牛NAS部署指南.md) | 飞牛 fnOS 部署指南：界面版 / SSH 源码构建两条路线、首次配置、5 分钟冒烟验收清单、FAQ、反代 HTTPS（含界面粘贴版 [fnos-compose.yml](docs/fnos-compose.yml)） |
 | [docs/06-滚动分章设计.md](docs/06-滚动分章设计.md) | 章目录改为每批 30 章滚动分章的设计与实现（M9） |
 | [docs/07-直接编辑设计.md](docs/07-直接编辑设计.md) | 正文原位直改、选区快捷入口、编辑全文兜底、撤销与已确认产物编辑规则（M10） |
+| [docs/08-多端打包指南-Windows与飞牛.md](docs/08-多端打包指南-Windows与飞牛.md) | Windows 桌面端（Tauri 2 + PyInstaller）与飞牛 fnOS 应用（fnpack .fpk）的打包、构建、安装与验证清单（M11） |
 
 ## 已实现
 
@@ -178,6 +179,16 @@
 - 旧稿导入：`POST /api/projects/import-txt/preview`（预览切章结果）· `POST /api/projects/import-txt`（导入为新作品）
 - 局部打磨：`POST /api/projects/{id}/polish/discuss`（SSE 讨论：`{target, stage, chapter_no?, selected_text, messages}`）· `POST /api/projects/{id}/polish/rewrite`（SSE 局部改写：`{target, stage, chapter_no?, selected_text, instruction, reference?}`）· `POST /api/projects/{id}/polish/apply`（批量应用：`{target, stage, chapter_no?, base_rev?, edits: [{selected_text, revised_text}]}`，兼容旧单条 `selected_text` + `revised_text`；返回 `{artifact, applied, replaced: [...]}`）
 
+### M11 多端打包（Windows 桌面端 / 飞牛 fnOS 应用）
+
+| 模块 | 说明 |
+|---|---|
+| 桌面模式后端 | `MOCORE_DESKTOP=1`：默认只绑定 `127.0.0.1`；自动建 `local` 本机管理员并免登录（Cookie 登录流程保留给 NAS/Docker）；数据目录默认 `%APPDATA%\MoCore`，书稿默认 `文档\MoCore\novels`；`/api/setup/status` 与 `/api/health` 返回 `desktop` |
+| Windows 桌面端 | Tauri 2 壳（`desktop/`）：随机空闲端口拉起 PyInstaller onedir sidecar（`mocore-server`，内含后端 + 前端 dist + 内置规则）→ 轮询 `/api/health` → 从内嵌启动页跳到本机服务（`?desktop=1`，禁用 Service Worker）；单实例、外链走系统浏览器、启动失败错误页、退出/崩壳自动结束 sidecar；NSIS 安装包（currentUser，中文安装界面） |
+| sidecar 冻结 | `backend/mocore_server.py` 冻结入口（日志写 `<数据目录>/logs/server.log`、stdin 管道父进程监听）；`mocore-server.spec` + `scripts/build_sidecar.py`（Linux 验证 85.7MB，排除 IPython/pandas 等误收大包） |
+| 飞牛 fnOS 应用 | `fnos/mocore/` 标准 fnpack 项目：manifest（`service_port=${wizard_port}`、`checkport=true`、`os_min_version=1.2.1200`）、向导（端口 8787 可改 / 卸载保留或删除数据）、桌面入口 `mocore.Application`、`docker-project` 单容器 compose（`${TRIM_UID}:${TRIM_GID}` 非 root、`${TRIM_PKGVAR}/data:/data`、`TZ=${TRIM_SYS_TIMEZONE}`）、9 个生命周期脚本（status 幂等 `compose up -d` 让端口变更生效；安装回调建数据目录；卸载仅清空内容） |
+| 构建与发布 | `scripts/build_fnos.sh`（fnpack 1.3.4，签名 / `--nosign` 调试包）；GitHub Actions `build-desktop-windows.yml`、`build-fnos.yml`（Windows 安装包、ghcr 镜像、fpk artifact / Release）；构建与真机验收清单见 `docs/08-多端打包指南-Windows与飞牛.md` |
+
 ## 快速开始（Docker / NAS）
 
 ```bash
@@ -192,6 +203,7 @@ curl http://localhost:8787/api/health
 - 模型 Key 主密钥：默认自动生成在 `/data/settings/.master_key`（与 `/data` 同卷备份即可）；也可用环境变量 `MOCORE_MASTER_KEY` 传入 base64 编码的 32 字节密钥。主密钥丢失后已保存的 Key 需重新填写
 - 国内构建慢时，在 `docker-compose.yml` 的 `build.args` 里打开 `NPM_REGISTRY` / `PIP_INDEX_URL` 镜像源
 - **飞牛 NAS（fnOS）用户**：按 [docs/05-飞牛NAS部署指南.md](docs/05-飞牛NAS部署指南.md) 操作（不想碰 SSH 就用文中的「界面部署」路线，粘贴 [docs/fnos-compose.yml](docs/fnos-compose.yml)）
+- **Windows 桌面端 / 飞牛应用包（fpk）**：见 [docs/08-多端打包指南-Windows与飞牛.md](docs/08-多端打包指南-Windows与飞牛.md)（Tauri 2 + PyInstaller sidecar 的 NSIS 安装包；fnpack 1.3.4 的 `.fpk`；含 CI 与真机验收清单）
 
 ## 本地开发
 
@@ -235,7 +247,11 @@ npm run dev          # http://localhost:5173
 │       ├── api.ts / router.ts / meta.ts / ledger.ts / download.ts / text.ts（Markdown 转纯文本 + 朗读切块）/ stores/auth.ts
 │       ├── views/          # SetupView / LoginView / ShelfView / WorkspaceView / ChapterView / LedgerView / ModelsView / RulesView / SnapshotsView
 │       └── components/     # NewProjectModal / ImportTxtModal / StorageModal / ProviderModal / AutoAdvanceModal / SelectionToolbar / PolishingPanel / TtsPlayer / MdView
-└── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型
+├── desktop/                # Windows 桌面端：Tauri 2 壳（src-tauri/）+ 图标 + 启动页资源；sidecar 由 scripts/build_sidecar.py 产出并放到 src-tauri/binaries/
+├── fnos/mocore/            # 飞牛 fnOS 应用（fnpack 项目：manifest / wizard / config / cmd / app/docker/docker-compose.yaml）
+├── scripts/                # build_sidecar.py（PyInstaller 冻结 + 拷贝）、build_fnos.sh（fnpack 打包）
+├── mocore-server.spec      # PyInstaller onedir 规格（后端 + frontend/dist + 内置规则）
+└── docs/                   # 产品需求 / 技术方案 / UI 规范 / 高保真原型 / 多端打包指南
 ```
 
 M0–M10 已交付，**v1.0 完整闭环 + 局部打磨（修改清单）/ 语音朗读 + 滚动分章 + 正文直接改**：开书五环节 + 章节四环节 + 四本账 + G01–G11 门控 + 全书 / 单章导出 + 规则包可编辑 + 快照备份 + PWA + 一键推进 + TXT 旧稿导入与续写 + 手动新增章节 + 划词讨论 / 局部改写 / 修改清单批量应用 + 章节朗读 + 分章规划（每批 30 章滚动）；后端 33 个测试通过（`pytest`），前端 `vue-tsc` + `vite build` 通过。下一步 v1.1：暗色、用量统计、路由回退、Git 快照。

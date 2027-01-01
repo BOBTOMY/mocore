@@ -1,0 +1,24 @@
+[
+  {
+    "stepTitle": "确认卸载墨核 MoCore",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载会移除应用本身与运行容器。你的书稿、模型 Key、快照和规则包保存在墨核的应用数据目录里，请选择如何处理它们："
+      },
+      {
+        "type": "radio",
+        "field": "wizard_data_action",
+        "label": "应用数据",
+        "initValue": "keep",
+        "options": [
+          { "label": "保留数据（推荐） - 之后重新安装墨核可继续使用原书稿与配置", "value": "keep" },
+          { "label": "删除所有数据 - 清空书稿、配置与快照，操作不可恢复！", "value": "delete" }
+        ],
+        "rules": [
+          { "required": true, "message": "请选择数据保留选项" }
+        ]
+      }
+    ]
+  }
+]
